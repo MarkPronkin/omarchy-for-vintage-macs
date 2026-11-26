@@ -1,8 +1,14 @@
-# Omarchy
+# Omarchy for Vintage Macs
 
-Omarchy is a beautiful, fun & agentic Linux distribution by DHH.
+Omarchy for Vintage Macs is a community fork that expands Omarchy’s support for older Mac hardware. It’s primarily for developers and beta testers who want to try new features on their own Macs and help verify fixes before they land in upstream Omarchy.
 
-Read more at [omarchy.org](https://omarchy.org).
+David Heinemeier Hansson (DHH) created Omarchy, and the upstream contributors maintain it. MarkPronkin maintains this fork. [Upstream Omarchy](https://github.com/omacom/omarchy) · [Omarchy website](https://omarchy.org)
+
+## Testing on a vintage Mac
+
+The `vintage-macs` branch includes experimental support for the 15-inch 2011 MacBook Pro (`MacBookPro8,2`). It adds Intel HD 3000 video decoding and a tool for importing a display color profile. The backlight workaround targets machines whose discrete AMD GPU is already disabled and requires the companion backlight package. [Model-specific notes](docs/macbookpro-2011.md) · [Companion package changes](https://github.com/omacom/omarchy-pkgs/pull/2574)
+
+When reporting a result, include your Mac’s model identifier, the commit you tested, what you tried, and what happened. For the 2011 MacBook Pro, clean-install, reboot, and suspend/resume results are especially helpful. [Upstream review of the 2011 MacBook Pro changes](https://github.com/omacom/omarchy/pull/18571)
 
 ## The Omarchy Manual
 
@@ -74,4 +80,4 @@ The manual lives in [`manual/`](manual/), which is its authoritative source.
 
 ## License
 
-Omarchy is released under the [MIT License](https://opensource.org/licenses/MIT).
+Omarchy is released under the [MIT License](LICENSE).

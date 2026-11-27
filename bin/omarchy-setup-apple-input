@@ -260,7 +260,18 @@ case ${1:-} in
       if [[ ! -e $link && ! -L $link && ! -e /sys/class/net/t1bridge0 ]]; then
         sudo install -Dm644 "$OMARCHY_PATH/default/hardware/apple/49-omarchy-t1.link" "$link"
       fi
-      sudo systemctl enable t1-touchbar-hw.service t1-touchid-auth.socket t1bridge-fingerprint.socket
+      sudo systemctl enable t1-touchid-auth.socket t1bridge-fingerprint.socket
+      if [[ -e /dev/dri/touchbar ]]; then
+        sudo systemctl enable t1-touchbar-hw.service
+      else
+        # The package preset pulls the DRM device into the boot transaction.
+        # Without bridge firmware this stalls login for 90 seconds. Its udev
+        # rule starts the service when the display actually enumerates.
+        wants=/etc/systemd/system/multi-user.target.wants/t1-touchbar-hw.service
+        if [[ $(readlink -f -- "$wants" || :) == /usr/lib/systemd/system/t1-touchbar-hw.service ]]; then
+          sudo rm -- "$wants"
+        fi
+      fi
       # The ISO's final boot phase builds the target initramfs after all
       # hardware hooks finish and its bootloader is configured.
       if [[ $1 == t1 ]]; then sudo omarchy-boot-rebuild; fi

@@ -263,3 +263,22 @@ for attempt in 1 2; do
 done
 [[ $(grep -c '^t1bridge$' "$work/state/provisioning/groups") == 1 ]] || fail "deferred T1 group grant not recorded once"
 pass "T1 group access is ready before unprivileged owner finalization"
+
+# The T1 package preset links the hardware service into multi-user.target.
+# Keep the login path available even when the Mac has lost its bridge firmware.
+touchbar_unit=t1-touchbar-hw.service
+wants="$work/system/$touchbar_unit"
+ln -s "/usr/lib/systemd/system/$touchbar_unit" "$wants"
+rm -f "$work/dev/touchbar"
+touch "$work/state/t1bridge/setup-pending"
+run omarchy-setup-apple-input t1-system
+[[ ! -L $wants ]] || fail "missing DRM device still delays boot"
+ln -s /opt/custom/touchbar "$wants"
+touch "$work/state/t1bridge/setup-pending"
+run omarchy-setup-apple-input t1-system
+[[ $(readlink "$wants") == /opt/custom/touchbar ]] || fail "custom Touch Bar activation replaced"
+touch "$work/dev/touchbar" "$work/state/t1bridge/setup-pending"
+: >"$work/calls"
+run omarchy-setup-apple-input t1-system
+grep -qx "enable $touchbar_unit" "$work/calls" || fail "running Touch Bar missed hardware service"
+pass "missing and present Touch Bar DRM devices, including an administrator's unit"

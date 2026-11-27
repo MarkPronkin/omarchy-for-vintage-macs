@@ -53,6 +53,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
+from . import apple_efi
 from . import archinstall_adapter as arch
 from .command import capture, capture_identifier, require_text
 from .context import InstallContext, hw_platform, is_apple_t2_hardware, iso_kernel
@@ -299,6 +300,11 @@ def prepare_live(ctx: InstallContext) -> None:
     else:
         disk = _install_disk(ctx)
         if disk:
+            # Cleanup clears filesystem signatures even before archinstall formats the disk.
+            saved = apple_efi.stage(disk)
+            if saved is not None:
+                ctx.state["apple_efi_backup"] = (disk, saved)
+                info("› preserved Apple T1 firmware from the target disk")
             info(f"› cleaning up holders on install disk: {disk}")
             with _time_step("LIVE.cleanup_disk"):
                 result = capture(["omarchy-iso-cleanup-disk", disk])
@@ -648,7 +654,6 @@ def arch_install_system(ctx: InstallContext) -> None:
     mirror_handler = ctx.state["mirror_handler"]
     config = handler.config
     pre_mounted = arch.is_pre_mount(config)
-    apple_backup = None
 
     if free_space_plan(ctx) is not None:
         info("› partitioning + formatting + encrypting (free space)")
@@ -664,13 +669,6 @@ def arch_install_system(ctx: InstallContext) -> None:
                     if dev_path:
                         replaced_guids |= _disk_partition_guids(Path(dev_path))
         ctx.state["replaced_partition_guids"] = replaced_guids
-        disk = _install_disk(ctx)
-        if disk:
-            from . import apple_efi
-            apple_backup = apple_efi.stage(disk)
-            if apple_backup:
-                info("› preserved Apple T1 firmware from the target disk")
-
         info("› partitioning + formatting + encrypting")
         with _time_step("STEP.perform_filesystem_operations"):
             # The btrfs archinstall makes here is overwritten by the root
@@ -688,9 +686,10 @@ def arch_install_system(ctx: InstallContext) -> None:
         if not pre_mounted:
             with _time_step("STEP.mount_ordered_layout"):
                 installer.mount_ordered_layout()
-                if apple_backup:
+                if backup := ctx.state.get("apple_efi_backup"):
+                    disk, saved = backup
                     esp = ctx.target / _installer_esp_mount(installer).lstrip("/")
-                    apple_efi.restore(apple_backup, esp, disk)
+                    apple_efi.restore(saved, esp, disk)
                     info("› restored Apple T1 firmware to the new EFI system partition")
 
         with _time_step("STEP.sanity_check"):

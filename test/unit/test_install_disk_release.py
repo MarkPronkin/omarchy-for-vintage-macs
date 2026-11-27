@@ -95,6 +95,27 @@ class InstallDiskReleaseTest(unittest.TestCase):
 
         self.arch.load_arch_config.assert_called_once()
 
+    def test_apple_efi_is_staged_before_cleanup(self):
+        saved = self.bin_dir / "saved"
+        self.cleanup_script(f'test -d "{saved}" || exit 1')
+        ctx = self.ctx()
+        def stage(disk):
+            self.assertEqual(disk, "/dev/vda")
+            saved.mkdir()
+            return saved
+
+        with mock.patch.object(phases_impl.apple_efi, "stage", side_effect=stage):
+            phases_impl.prepare_live(ctx)
+        self.assertEqual(ctx.state["apple_efi_backup"], ("/dev/vda", saved))
+
+    def test_failed_apple_efi_inspection_stops_before_cleanup(self):
+        touched = self.bin_dir / "cleanup-ran"
+        self.cleanup_script(f'touch "{touched}"')
+        with mock.patch.object(phases_impl.apple_efi, "stage", side_effect=RuntimeError("unreadable ESP")):
+            with self.assertRaisesRegex(RuntimeError, "unreadable ESP"):
+                phases_impl.prepare_live(self.ctx())
+        self.assertFalse(touched.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

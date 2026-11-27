@@ -938,6 +938,10 @@ fi
 # once the old name is back or the runtime stops asking for it.
 declare -A renamed_packages=(
   [apple-bcm-firmware]=apple-bcm-firmware-fetcher
+  # Older kernels on stable build these drivers with DKMS. Use the same
+  # providers the runtime selects when a machine has more than one kernel.
+  [linux-omarchy-ipu7]=intel-ipu7-drivers-dkms
+  [linux-omarchy-v4l2loopback]=v4l2loopback-dkms
 )
 renamed_list="$build_cache_dir/airootfs/usr/share/omarchy-iso/renamed-packages.txt"
 unresolved_list="$build_cache_dir/airootfs/usr/share/omarchy-iso/unresolved-packages.txt"

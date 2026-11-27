@@ -15,7 +15,7 @@ import time
 import tempfile
 
 
-MODEL = "MacBookPro14,3"
+CODECS = {"MacBookPro14,3": "0x106b3900", "MacBookPro13,2": "0x106b3600"}
 CARD = "alsa_card.pci-0000_00_1f.3"
 SINK_PREFIX = "alsa_output.pci-0000_00_1f.3."
 SURROUND = "output:analog-surround-40"
@@ -107,13 +107,14 @@ def speaker(sinks):
 
 
 def check_hardware():
-    if Path("/sys/class/dmi/id/product_name").read_text().strip() != MODEL:
-        raise ValueError(f"Speaker routing is specific to {MODEL}")
+    model = Path("/sys/class/dmi/id/product_name").read_text().strip()
+    if model not in CODECS:
+        raise ValueError(f"No speaker routing for {model}")
     for codec in Path("/proc/asound").glob("card*/codec#*"):
         identifiers = codec.read_text().splitlines()
-        if "Vendor Id: 0x10138409" in identifiers and "Subsystem Id: 0x106b3900" in identifiers:
-            return
-    raise ValueError("The CS8409 codec with subsystem 106b:3900 was not found")
+        if "Vendor Id: 0x10138409" in identifiers and f"Subsystem Id: {CODECS[model]}" in identifiers:
+            return model
+    raise ValueError(f"Missing CS8409 subsystem {CODECS[model]}")
 
 
 def ensure_route(target, sinks):
@@ -187,7 +188,7 @@ COEFFICIENTS = ("b0", "b1", "b2", "a1", "a2")
 PEAK = 10 ** (-6 / 20)
 
 
-def matched_graph(profile, limiter):
+def matched_graph(profile, limiter, ceiling=PEAK):
     nodes, links, inputs, outputs = [], [], [], {}
     rates = profile["rates"]
 
@@ -223,7 +224,7 @@ def matched_graph(profile, limiter):
 
     nodes.append({
         "type": "ladspa", "name": "limiter", "plugin": str(limiter),
-        "label": "mbp143_linked_limiter", "control": {"Ceiling": PEAK},
+        "label": "mbp143_linked_limiter", "control": {"Ceiling": ceiling},
     })
     for position in POSITIONS:
         links.append({"output": outputs[position] + ":Out", "input": "limiter:In " + position})
@@ -337,7 +338,13 @@ def main():
     parser = argparse.ArgumentParser(description="Route the MacBook Pro's measured four-channel speaker tuning.")
     parser.add_argument("--print-config", metavar="SINK")
     args = parser.parse_args()
-    graph = matched_graph(json.loads(PROFILE.read_text()), Path(__file__).with_name("linked-limiter.so"))
+    limiter = Path(__file__).with_name("linked-limiter.so")
+    model = Path("/sys/class/dmi/id/product_name").read_text().strip()
+    if model == "MacBookPro13,2":
+        profile = PROFILE.with_name("mbp132-speaker-profile.json")
+        graph = matched_graph(json.loads(profile.read_text()), limiter, 10 ** (-12 / 20))
+    else:
+        graph = matched_graph(json.loads(PROFILE.read_text()), limiter)
     def config(target):
         return json.dumps(client_config(target, SINK, DESCRIPTION, graph), allow_nan=False)
     if args.print_config:

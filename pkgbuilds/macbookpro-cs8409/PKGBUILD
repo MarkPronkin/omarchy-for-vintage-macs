@@ -1,14 +1,15 @@
 pkgname=macbookpro-cs8409
 pkgver=1
-pkgrel=1
-pkgdesc='Measured four-channel speaker tuning for the 2017 15-inch MacBook Pro'
+pkgrel=3
+pkgdesc='Four-channel CS8409 speaker routing for the 2016 13-inch and 2017 15-inch MacBook Pro'
 url='https://github.com/MarkPronkin/omarchy-for-vintage-macs'
 arch=('x86_64')
 license=('MIT')
 options=('!debug')
 depends=('python' 'pipewire-audio' 'wireplumber' 'libpulse')
-source=('speakers.py' 'linked-limiter.c' 'measured-speaker-profile.json' 'mbp143-open-matched-speakers.service' 'LICENSE')
-sha256sums=('724cc306feab93c384493814ac7cb98a1297821e4dbf7b55eab00503ef969a5f'
+source=('speakers.py' 'mbp132-speaker-profile.json' 'linked-limiter.c' 'measured-speaker-profile.json' 'mbp143-open-matched-speakers.service' 'LICENSE')
+sha256sums=('22be2643893cd50db176efe02cbae1d94826f94bcfed9b23dfcaa93cff025b75'
+            'c8413d8aff5193b711941abdeaf251b250d65adfb28c8648d3671f4b8fbd027a'
             '35e391cd3c0e84a8883bd122b1ecceca8d9d2d0cd914838a37a7c9aaee42a9d8'
             '61c3f137e8f2caf9b250728a89c9d2510274613421beb93a2dd48b7e38c55df4'
             '57ccb901be19a2d91240ab5e5b3fc17c8601063f748d1f3c9e6847f5c12b25e8'
@@ -19,7 +20,7 @@ build() {
 }
 
 package() {
-  install -Dm644 speakers.py linked-limiter.so measured-speaker-profile.json -t "$pkgdir/usr/lib/$pkgname"
+  install -Dm644 speakers.py linked-limiter.so measured-speaker-profile.json mbp132-speaker-profile.json -t "$pkgdir/usr/lib/$pkgname"
   install -Dm644 mbp143-open-matched-speakers.service -t "$pkgdir/usr/lib/systemd/user"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
 }

@@ -1,0 +1,22 @@
+# Mirror the maintainer's verified build in Omarchy's signed package channel.
+pkgname=t1bridge-dkms
+pkgver=0.1.12
+pkgrel=1
+pkgdesc='Kernel modules for the Apple T1 iBridge display, camera, and private NCM link'
+arch=('x86_64')
+url='https://github.com/standardagents/t1bridge'
+license=('GPL-2.0-only' 'GPL-2.0-or-later' 'MIT')
+depends=('dkms')
+optdepends=('linux-headers: build modules for the Arch kernel')
+backup=('etc/mkinitcpio.conf.d/t1bridge.conf')
+options=('!strip' '!debug')
+_archive="$pkgname-$pkgver-1-x86_64.pkg.tar.zst"
+_repo=https://linux.standardagents.ai/arch/standardagents/x86_64
+source=("$_repo/$_archive" "$_repo/$_archive.sig")
+noextract=("$_archive")
+validpgpkeys=('35B166F78B063B04DE1E3D913E6C4216EB03D371')
+sha256sums=('41e5f93a49cbe2a27283e1af60c4f185c96eca60549c8d85b33ad274c49ea374' 'SKIP')
+
+package() {
+  bsdtar --no-same-owner -xf "$srcdir/$_archive" -C "$pkgdir" --exclude '.*'
+}

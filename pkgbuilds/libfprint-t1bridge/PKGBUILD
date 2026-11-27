@@ -1,0 +1,23 @@
+# Mirror the maintainer's verified build in Omarchy's signed package channel.
+pkgname=libfprint-t1bridge
+pkgver=1.94.100
+pkgrel=20
+pkgdesc='libfprint with Apple Touch ID support through T1Bridge'
+arch=('x86_64')
+url='https://github.com/standardagents/t1bridge'
+license=('LGPL-2.1-or-later' 'MIT')
+groups=('fprint')
+depends=('libgcc' 'glib2' 'glibc' 'libgudev' 'libgusb' 'openssl' 'pixman')
+provides=('libfprint=1.94.100' 'libfprint-2.so=2-64')
+conflicts=('libfprint')
+options=('!strip' '!debug')
+_archive="$pkgname-$pkgver-20-x86_64.pkg.tar.zst"
+_repo=https://linux.standardagents.ai/arch/standardagents/x86_64
+source=("$_repo/$_archive" "$_repo/$_archive.sig")
+noextract=("$_archive")
+validpgpkeys=('35B166F78B063B04DE1E3D913E6C4216EB03D371')
+sha256sums=('b9ec8d2a842cb04c7b6dbb27e46114d7c409d460815915e2888c50df405b706a' 'SKIP')
+
+package() {
+  bsdtar --no-same-owner -xf "$srcdir/$_archive" -C "$pkgdir" --exclude '.*'
+}

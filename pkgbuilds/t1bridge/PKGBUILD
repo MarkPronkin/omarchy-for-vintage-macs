@@ -1,0 +1,20 @@
+# Mirror the maintainer's verified build in Omarchy's signed package channel.
+pkgname=t1bridge
+pkgver=0.1.12
+pkgrel=1
+pkgdesc='Apple T1 iBridge userspace services'
+arch=('x86_64')
+url='https://github.com/standardagents/t1bridge'
+license=('MIT')
+depends=('curl' 'gcc-libs' 'glibc' 'iio-sensor-proxy' 'libarchive' 'openssl' 'systemd>=256' 'xz')
+options=('!strip' '!debug')
+_archive="$pkgname-$pkgver-1-x86_64.pkg.tar.zst"
+_repo=https://linux.standardagents.ai/arch/standardagents/x86_64
+source=("$_repo/$_archive" "$_repo/$_archive.sig")
+noextract=("$_archive")
+validpgpkeys=('35B166F78B063B04DE1E3D913E6C4216EB03D371')
+sha256sums=('2fe61a31d3b639f4e99c0f380788bfbd0e4fd07ebd90642ea3d742cd1a147cbb' 'SKIP')
+
+package() {
+  bsdtar --no-same-owner -xf "$srcdir/$_archive" -C "$pkgdir" --exclude '.*'
+}

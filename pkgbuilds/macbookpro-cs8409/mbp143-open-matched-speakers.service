@@ -1,0 +1,13 @@
+[Unit]
+Description=MacBook Pro four-channel speaker tuning
+After=wireplumber.service pipewire-pulse.service
+Wants=wireplumber.service pipewire-pulse.service
+PartOf=graphical-session.target
+ConditionPathExists=/sys/class/sound
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/lib/macbookpro-cs8409/speakers.py
+
+[Install]
+WantedBy=graphical-session.target

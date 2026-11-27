@@ -1,0 +1,379 @@
+--- a/applespi.c
++++ b/applespi.c
+@@ -45,6 +45,7 @@
+ #include <linux/crc16.h>
+ #include <linux/debugfs.h>
+ #include <linux/delay.h>
++#include <linux/dmi.h>
+ #include <linux/efi.h>
+ #include <linux/input.h>
+ #include <linux/input/mt.h>
+@@ -70,6 +71,7 @@
+ #define PACKET_TYPE_WRITE	0x40
+ #define PACKET_DEV_KEYB		0x01
+ #define PACKET_DEV_TPAD		0x02
++#define PACKET_DEV_ACTUATOR	0x03
+ #define PACKET_DEV_INFO		0xd0
+ 
+ #define MAX_ROLLOVER		6
+@@ -93,6 +95,36 @@
+ 
+ #define SYNAPTICS_VENDOR_ID	0x06cb
+ 
++/* Vendor usage FF00:000D, input 0x3f, 63-byte output payload 0x53. */
++static const u8 actuator_descriptor[] = {
++	0x06, 0x00, 0xff, 0x09, 0x0d, 0xa1, 0x01, 0x06, 0x00, 0xff,
++	0x09, 0x0d, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x85,
++	0x3f, 0x96, 0x0f, 0x00, 0x81, 0x02, 0x09, 0x0d, 0x85, 0x53,
++	0x96, 0x3f, 0x00, 0x91, 0x02, 0xc0
++};
++
++/* MacBook9,1 omits the repeated vendor usage before the output report. */
++static const u8 actuator_descriptor_macbook9[] = {
++	0x06, 0x00, 0xff, 0x09, 0x0d, 0xa1, 0x01, 0x06, 0x00, 0xff,
++	0x09, 0x0d, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x85,
++	0x3f, 0x96, 0x0f, 0x00, 0x81, 0x02, 0x85, 0x53, 0x96, 0x3f,
++	0x00, 0x91, 0x02, 0xc0
++};
++
++/* Press profile on this model. Preserve its native timing, release and pressure settings. */
++#define PROFILE_LEN 14
++enum profile_op { PROFILE_IDLE, PROFILE_GET, PROFILE_SET };
++enum press_level { PRESS_LIGHT, PRESS_NORMAL, PRESS_FIRM };
++static const struct {
++	const char *name;
++	u8 gains[3];
++} press_profiles[] = {
++	[PRESS_LIGHT] = { "light", { 0x15, 0x01, 0x01 } },
++	[PRESS_NORMAL] = { "normal", { 0x1c, 0x02, 0x03 } },
++	[PRESS_FIRM] = { "firm", { 0x1e, 0x08, 0x08 } },
++};
++static const u8 macbook9_normal_gains[] = { 0x16, 0x02, 0x08 };
++
+ static unsigned int fnmode = 1;
+ module_param(fnmode, uint, 0644);
+ MODULE_PARM_DESC(fnmode, "Mode of Fn key on Apple keyboards (0 = disabled, [1] = fkeyslast, 2 = fkeysfirst)");
+@@ -403,6 +435,20 @@
+ 
+ 	bool				want_tp_info_cmd;
+ 	bool				want_mt_init_cmd;
++	bool				is_macbook9;
++	bool				want_actuator_desc;
++	bool				actuator_ready;
++	u8				pending_click_strength;
++	unsigned int			click_replies;
++	ktime_t				last_click;
++	struct mutex			profile_lock;
++	struct completion		profile_done;
++	enum profile_op			profile_next;
++	u8				profile[PROFILE_LEN];
++	u8				profile_counter;
++	u8				desired_profile; /* one-based; zero preserves firmware defaults */
++	bool				profile_valid;
++	bool				profile_verifying;
+ 	bool				want_cl_led_on;
+ 	bool				have_cl_led_on;
+ 	unsigned int			want_bl_level;
+@@ -678,6 +724,9 @@
+ 
+ 	spin_lock_init(&applespi->cmd_msg_lock);
+ 	init_waitqueue_head(&applespi->drain_complete);
++	mutex_init(&applespi->profile_lock);
++	init_completion(&applespi->profile_done);
++	applespi->is_macbook9 = dmi_match(DMI_PRODUCT_NAME, "MacBook9,1");
+ 
+ 	return 0;
+ }
+@@ -756,6 +805,14 @@
+ 	}
+ }
+ 
++static const u8 *applespi_profile_gains(const struct applespi_data *applespi, int index)
++{
++	if (index == PRESS_NORMAL && applespi->is_macbook9)
++		return macbook9_normal_gains;
++
++	return press_profiles[index].gains;
++}
++
+ static int applespi_send_cmd_msg(struct applespi_data *applespi)
+ {
+ 	u16 crc;
+@@ -845,6 +902,47 @@
+ 		else
+ 			message->bl_command.const2 = cpu_to_le16(0x0001);
+ 
++	} else if (applespi->want_actuator_desc) {
++		applespi->want_actuator_desc = false;
++		applespi->cmd_evt_type = ET_RD_UNKN;
++		device = PACKET_DEV_INFO;
++		message->type = cpu_to_le16(0x1020);
++		message->zero = PACKET_DEV_ACTUATOR;
++		message->rsp_buf_len = cpu_to_le16(0x0200);
++		msg_len = sizeof(message->tp_info_command);
++
++	} else if (applespi->profile_next != PROFILE_IDLE) {
++		device = PACKET_DEV_ACTUATOR;
++		applespi->cmd_evt_type = ET_RD_UNKN;
++		applespi->profile_counter = (u8)applespi->cmd_msg_cntr;
++		if (applespi->profile_next == PROFILE_SET) {
++			const u8 *gains = applespi_profile_gains(applespi, applespi->desired_profile - 1);
++
++			message->type = cpu_to_le16(0x2252);
++			memcpy(message->data, applespi->profile, PROFILE_LEN);
++			message->data[2] = gains[0];
++			message->data[5] = gains[1];
++			message->data[10] = gains[2];
++			message->rsp_buf_len = cpu_to_le16(2);
++			msg_len = PROFILE_LEN + sizeof(__le16);
++		} else {
++			message->type = cpu_to_le16(0x2232);
++			message->rsp_buf_len = cpu_to_le16(PROFILE_LEN);
++			msg_len = sizeof(__le16);
++		}
++		applespi->profile_next = PROFILE_IDLE;
++	} else if (applespi->pending_click_strength) {
++		applespi->cmd_evt_type = ET_RD_UNKN;
++		device = PACKET_DEV_ACTUATOR;
++		message->type = cpu_to_le16(0x5351);
++		/* Known one-shot output report, zero-padded to the HID report size. */
++		message->data[0] = 0x53;
++		message->data[1] = 0x01;
++		put_unaligned_le32(0x026c00 | applespi->pending_click_strength,
++				   &message->data[2]);
++		applespi->pending_click_strength = 0;
++		msg_len = 64 + sizeof(__le16);
++
+ 	/* everything's up-to-date */
+ 	} else {
+ 		return 0;
+@@ -882,10 +980,132 @@
+ 	return 0;
+ }
+ 
++static ssize_t haptic_click_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct applespi_data *applespi = dev_get_drvdata(dev);
++
++	guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++	return sysfs_emit(buf, "%s replies=%u levels=light,medium,original\n",
++			  applespi->actuator_ready ? "ready" : "unavailable",
++			  applespi->click_replies);
++}
++
++static ssize_t haptic_click_store(struct device *dev,
++				 struct device_attribute *attr,
++				 const char *buf, size_t count)
++{
++	struct applespi_data *applespi = dev_get_drvdata(dev);
++	ktime_t now;
++	u8 strength;
++	int sts;
++
++	/* Keep "1" compatible with the first version of the experiment. */
++	if (sysfs_streq(buf, "1"))
++		strength = 0x50;
++	else if (sysfs_streq(buf, "medium"))
++		strength = 0x38;
++	else if (sysfs_streq(buf, "light"))
++		strength = 0x20;
++	else
++		return -EINVAL;
++
++	guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++	if (!applespi->actuator_ready)
++		return -ENODEV;
++	if (applespi->drain || applespi->suspended)
++		return -EHOSTDOWN;
++	now = ktime_get();
++	if (ktime_ms_delta(now, applespi->last_click) < 30)
++		return count;
++	applespi->last_click = now;
++	applespi->pending_click_strength = strength;
++	sts = applespi_send_cmd_msg(applespi);
++	if (sts)
++		return sts;
++	return count;
++}
++static DEVICE_ATTR_RW(haptic_click);
++
++static int current_profile(struct applespi_data *applespi)
++{
++	const u8 *p = applespi->profile;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(press_profiles); i++) {
++		const u8 *g = applespi_profile_gains(applespi, i);
++
++		if (p[2] == g[0] && p[5] == g[1] && p[10] == g[2])
++			return i + 1;
++	}
++	return 0;
++}
++
++static ssize_t click_strength_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct applespi_data *applespi = dev_get_drvdata(dev);
++	int index;
++
++	guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++	if (!applespi->profile_valid || !applespi->actuator_ready)
++		return sysfs_emit(buf, "unavailable\n");
++	index = current_profile(applespi);
++	return sysfs_emit(buf, "%s\n", index ? press_profiles[index - 1].name : "custom");
++}
++
++static ssize_t click_strength_store(struct device *dev, struct device_attribute *attr,
++				    const char *buf, size_t count)
++{
++	struct applespi_data *applespi = dev_get_drvdata(dev);
++	int i, ret;
++
++	for (i = 0; i < ARRAY_SIZE(press_profiles); i++)
++		if (sysfs_streq(buf, press_profiles[i].name))
++			break;
++	if (i == ARRAY_SIZE(press_profiles))
++		return -EINVAL;
++
++	guard(mutex)(&applespi->profile_lock);
++	scoped_guard(spinlock_irqsave, &applespi->cmd_msg_lock) {
++		if (!applespi->profile_valid || !applespi->actuator_ready)
++			return -ENODEV;
++		if (applespi->drain || applespi->suspended)
++			return -EHOSTDOWN;
++		if (applespi->profile_verifying)
++			return -EBUSY;
++		applespi->desired_profile = i + 1;
++		if (current_profile(applespi) == i + 1)
++			return count;
++		reinit_completion(&applespi->profile_done);
++		applespi->profile_verifying = true;
++		applespi->profile_next = PROFILE_SET;
++		ret = applespi_send_cmd_msg(applespi);
++	}
++	if (!ret && !wait_for_completion_timeout(&applespi->profile_done, msecs_to_jiffies(1250)))
++		ret = -ETIMEDOUT;
++	guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++	if (ret || !applespi->profile_valid || current_profile(applespi) != i + 1) {
++		applespi->desired_profile = 0;
++		applespi->profile_verifying = false;
++		applespi->profile_next = PROFILE_IDLE;
++		return ret ? ret : -EIO;
++	}
++	return count;
++}
++static DEVICE_ATTR_RW(click_strength);
++
+ static void applespi_init(struct applespi_data *applespi, bool is_resume)
+ {
+ 	guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
+ 
++	applespi->actuator_ready = false;
++	applespi->profile_valid = false;
++	applespi->profile_verifying = false;
++	applespi->profile_next = PROFILE_IDLE;
++	applespi->pending_click_strength = 0;
++	applespi->want_actuator_desc = dmi_match(DMI_PRODUCT_NAME, "MacBookPro14,3") ||
++				       applespi->is_macbook9;
++
+ 	if (is_resume)
+ 		applespi->want_mt_init_cmd = true;
+ 	else
+@@ -1338,6 +1558,22 @@
+ {
+ 	if (packet->device == PACKET_DEV_INFO &&
+ 	    le16_to_cpu(message->type) == 0x1020) {
++		if (message->zero == PACKET_DEV_ACTUATOR) {
++			u16 length = le16_to_cpu(message->length);
++			bool match = (length == sizeof(actuator_descriptor) &&
++				      !memcmp(message->data, actuator_descriptor, length)) ||
++				     (length == sizeof(actuator_descriptor_macbook9) &&
++				      !memcmp(message->data, actuator_descriptor_macbook9, length));
++			guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++			applespi->actuator_ready = match;
++			if (match)
++				applespi->profile_next = PROFILE_GET;
++			dev_info(&applespi->spi->dev, "haptic actuator descriptor %s\n",
++				 match ? "matched" : "unrecognized");
++			return;
++		}
++		if (le16_to_cpu(message->length) + sizeof(__le16) < sizeof(message->tp_info))
++			return;
+ 		/*
+ 		 * We're not allowed to sleep here, but registering an input
+ 		 * device can sleep.
+@@ -1347,6 +1583,31 @@
+ 		return;
+ 	}
+ 
++	if (packet->device == PACKET_DEV_ACTUATOR &&
++	    (le16_to_cpu(message->type) == 0x2232 || le16_to_cpu(message->type) == 0x2252)) {
++		guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++		if (message->counter != applespi->profile_counter)
++			return;
++		if (le16_to_cpu(message->type) == 0x2252) {
++			applespi->profile_next = PROFILE_GET;
++			return;
++		}
++		applespi->profile_valid = le16_to_cpu(message->length) == PROFILE_LEN &&
++					  message->data[0] == 0x22 && message->data[1] == 1;
++		if (applespi->profile_valid)
++			memcpy(applespi->profile, message->data, PROFILE_LEN);
++		if (applespi->profile_verifying) {
++			applespi->profile_verifying = false;
++			complete(&applespi->profile_done);
++		} else if (applespi->profile_valid && applespi->desired_profile &&
++			   current_profile(applespi) != applespi->desired_profile) {
++			/* Firmware may have reset the profile during suspend. */
++			applespi->profile_verifying = true;
++			applespi->profile_next = PROFILE_SET;
++		}
++		return;
++	}
++
+ 	if (le16_to_cpu(message->length) != 0x0000) {
+ 		dev_warn_ratelimited(&applespi->spi->dev,
+ 				     "Received unexpected write response: length=%x\n",
+@@ -1354,6 +1615,13 @@
+ 		return;
+ 	}
+ 
++	if (packet->device == PACKET_DEV_ACTUATOR &&
++	    le16_to_cpu(message->type) == 0x5351) {
++		guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
++		applespi->click_replies++;
++		return;
++	}
++
+ 	if (packet->device == PACKET_DEV_TPAD &&
+ 	    le16_to_cpu(message->type) == 0x0252 &&
+ 	    le16_to_cpu(message->rsp_buf_len) == 0x0002)
+@@ -1914,9 +2182,17 @@
+ 	.poweroff_late	= pm_sleep_ptr(applespi_poweroff_late),
+ };
+ 
++static struct attribute *applespi_attrs[] = {
++	&dev_attr_haptic_click.attr,
++	&dev_attr_click_strength.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(applespi);
++
+ static struct spi_driver applespi_driver = {
+ 	.driver		= {
+ 		.name			= "applespi",
++		.dev_groups		= applespi_groups,
+ 		.acpi_match_table	= applespi_acpi_match,
+ 		.pm			= pm_sleep_ptr(&applespi_pm_ops),
+ 	},
+--- a/applespi_trace.h
++++ b/applespi_trace.h
+@@ -88,6 +88,6 @@
+ 
+ /* This part must be outside protection */
+ #undef TRACE_INCLUDE_PATH
+-#define TRACE_INCLUDE_PATH ../../drivers/input/keyboard
++#define TRACE_INCLUDE_PATH .
+ #define TRACE_INCLUDE_FILE applespi_trace
+ #include <trace/define_trace.h>

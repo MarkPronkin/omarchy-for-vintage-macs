@@ -1,0 +1,303 @@
+From 200489c79d8ab5203805972f60d3dec918120506 Mon Sep 17 00:00:00 2001
+From: Daniel Betz <dnlbtz@gmail.com>
+Date: Tue, 10 Nov 2026 11:10:58 +0100
+Subject: [PATCH] Resume: run the boot setup again when the codec lost its GPIO
+ setup
+
+cs_8409_boot_setup (GPIOs, CS8409 vendor and TDM setup, the amps and
+the CS42L83 over I2C) runs once at probe. When the codec loses power
+(S3, or the power off of a hibernation) codec and amps come back reset,
+and resume only runs init and snd_hda_regmap_sync, which replay cached
+HDA verbs: the speakers stay silent until the module is reloaded.
+
+The boot setup leaves the AFG's GPIO mask and direction at board
+specific values that nothing changes afterwards. They are now read and
+saved at the end of it, and resume runs the boot setup again when the
+codec no longer reads the same. This needs no per-model values and
+covers the cases seen so far: after S3 everything reads 0 (#220's
+testers on 13,1, 14,1, 14,2 and an iMac19,2); after a hibernation
+restore a MacBookPro14,3 reads mask and direction 0x20 instead of
+0x27/0x22 (the firmware drives GPIO 5, the amps reset, low) and a
+MacBookPro14,2 reads mask 0. A test for mask 0 alone misses the 14,3
+case, and the subsystem ID misses it too, since the firmware writes it
+again at the cold boot of a restore. A runtime resume with power_save
+keeps the GPIOs and reruns nothing, which is what broke speakers with
+power_save in the unconditional variant (#198). GPIO data is not
+compared, as inputs such as the CS42L83 interrupt line change it.
+
+After the rerun the play/capture init counts and the headset format
+flags are reset as well: a stream kept open over the suspend is only
+prepared again, not reopened, and the counts are reset at open only,
+so the setup was skipped and a held capture ran with hw_ptr stuck at 0.
+
+The two new fields go into struct cs8409_spec through
+patch_cs8409.h.diff and patch_patch_cs8409.h.diff, and into the pre
+5.13 copies of the struct in both apple headers, like codec_suspended.
+---
+ patch_cirrus/cirrus_apple.h       | 65 +++++++++++++++++++++++++++++++
+ patch_cirrus/patch_cirrus_apple.h | 65 +++++++++++++++++++++++++++++++
+ patch_cirrus/patch_cs8409.h       |  5 +++
+ patch_cs8409.h.diff               |  7 +++-
+ patch_patch_cs8409.h.diff         |  7 +++-
+ 5 files changed, 147 insertions(+), 2 deletions(-)
+
+diff --git a/patch_cirrus/cirrus_apple.h b/patch_cirrus/cirrus_apple.h
+index 13366b6..6fd731a 100644
+--- a/patch_cirrus/cirrus_apple.h
++++ b/patch_cirrus/cirrus_apple.h
+@@ -489,6 +489,11 @@ struct cs8409_apple_spec {
+ 	int codec_suspended;
+ 	int subcodec_suspended;
+ 
++	// GPIO mask and direction as the boot setup left them
++	// resume compares the codec against these to see if it lost its setup
++	unsigned int boot_gpio_mask;
++	unsigned int boot_gpio_dir;
++
+ 	// add in specific nids for the intmike and linein as they seem to swap
+ 	// between macbook pros (14,3) and imacs (18,3)
+ 	int intmike_nid;
+@@ -1668,6 +1673,49 @@ static int cs_8409_wait_for_resume(struct hda_codec *codec, int msleeptim, int t
+         return 0;
+ }
+ 
++static int cs_8409_boot_setup(struct hda_codec *codec);
++
++// the boot setup (cs_8409_boot_setup) runs once at probe
++// when the codec loses power (S3, or the power off of a hibernation) the codec and the
++// amps come back reset, and resume only replays cached HDA verbs - the speakers stay silent
++// the GPIO mask and direction show it: the boot setup leaves them at board specific values
++// that nothing changes afterwards, so they are saved at the end of it and resume runs the
++// boot setup again when the codec no longer reads the same
++// after S3 everything reads 0; after a hibernate restore a MacBookPro14,3 read mask and
++// direction 0x20 instead of 0x27/0x22 (GPIO 5, the amps reset, driven low by the firmware)
++// and a MacBookPro14,2 read mask 0
++// a runtime resume (power_save) keeps the GPIOs, so nothing is run again then
++// GPIO data is not compared - inputs such as the CS42L83 interrupt line change it
++static void cs_8409_apple_save_gpio_state(struct hda_codec *codec)
++{
++        struct cs8409_apple_spec *spec = codec->spec;
++
++        spec->boot_gpio_mask = snd_hda_codec_read(codec, codec->core.afg, 0, AC_VERB_GET_GPIO_MASK, 0);
++        spec->boot_gpio_dir = snd_hda_codec_read(codec, codec->core.afg, 0, AC_VERB_GET_GPIO_DIRECTION, 0);
++        codec_info(codec, "cs_8409_apple_save_gpio_state GPIO mask 0x%02x direction 0x%02x after the boot setup\n",
++                   spec->boot_gpio_mask, spec->boot_gpio_dir);
++}
++
++static int cs_8409_apple_lost_state(struct hda_codec *codec)
++{
++        struct cs8409_apple_spec *spec = codec->spec;
++        unsigned int gpio_mask, gpio_dir;
++
++        // nothing saved - the boot setup has not finished or set no GPIOs
++        if (!spec->boot_gpio_mask)
++                return 0;
++        gpio_mask = snd_hda_codec_read(codec, codec->core.afg, 0, AC_VERB_GET_GPIO_MASK, 0);
++        gpio_dir = snd_hda_codec_read(codec, codec->core.afg, 0, AC_VERB_GET_GPIO_DIRECTION, 0);
++        // a codec that does not answer reads all ones - nothing to set up then
++        if (gpio_mask == 0xffffffff)
++                return 0;
++        if (gpio_mask == spec->boot_gpio_mask && gpio_dir == spec->boot_gpio_dir)
++                return 0;
++        codec_info(codec, "cs_8409_apple_lost_state codec lost its setup (GPIO mask 0x%02x direction 0x%02x, after the boot setup 0x%02x 0x%02x), running the boot setup again\n",
++                   gpio_mask, gpio_dir, spec->boot_gpio_mask, spec->boot_gpio_dir);
++        return 1;
++}
++
+ static int cs_8409_apple_resume(struct hda_codec *codec)
+ {
+         myprintk("snd_hda_intel: cs_8409_apple_resume\n");
+@@ -1682,6 +1730,21 @@ static int cs_8409_apple_resume(struct hda_codec *codec)
+         else
+                 { myprintk("snd_hda_intel: cs_8409_apple_resume pm event %d UNKNOWN!!\n", codec->core.dev.power.power_state.event); }
+         myprintk("snd_hda_intel: cs_8409_apple_resume codec_suspended %d\n", spec->codec_suspended);
++        if (cs_8409_apple_lost_state(codec))
++        {
++                if (cs_8409_boot_setup(codec) < 0)
++                        codec_err(codec, "cs_8409_apple_resume boot setup failed\n");
++                // a stream kept open over the suspend is only prepared again, not reopened,
++                // so its init count (reset at open) would skip the play/capture setup on the
++                // codec the boot setup just reset - a held capture then delivers no samples
++                spec->play_init = 0;
++                spec->play_init_count = 0;
++                spec->capture_init = 0;
++                spec->capture_init_count = 0;
++                spec->headset_play_format_setup_needed = 1;
++                spec->headset_capture_format_setup_needed = 1;
++                cs_8409_apple_save_gpio_state(codec);
++        }
+         // code copied from default resume ops
+         snd_hda_codec_init(codec);       
+ 	snd_hda_regmap_sync(codec);
+@@ -3740,6 +3803,8 @@ static int cs8409_apple(struct hda_codec *codec)
+        if (err < 0)
+                goto error;
+ 
++       cs_8409_apple_save_gpio_state(codec);
++
+        // update the headset phase
+        spec->headset_phase = 2;
+ 
+diff --git a/patch_cirrus/patch_cirrus_apple.h b/patch_cirrus/patch_cirrus_apple.h
+index 013295d..5331fed 100644
+--- a/patch_cirrus/patch_cirrus_apple.h
++++ b/patch_cirrus/patch_cirrus_apple.h
+@@ -490,6 +490,11 @@ struct cs8409_apple_spec {
+ 	int codec_suspended;
+ 	int subcodec_suspended;
+ 
++	// GPIO mask and direction as the boot setup left them
++	// resume compares the codec against these to see if it lost its setup
++	unsigned int boot_gpio_mask;
++	unsigned int boot_gpio_dir;
++
+ 	// add in specific nids for the intmike and linein as they seem to swap
+ 	// between macbook pros (14,3) and imacs (18,3)
+ 	int intmike_nid;
+@@ -1638,6 +1643,49 @@ static int cs_8409_wait_for_resume(struct hda_codec *codec, int msleeptim, int t
+         return 0;
+ }
+ 
++static int cs_8409_boot_setup(struct hda_codec *codec);
++
++// the boot setup (cs_8409_boot_setup) runs once at probe
++// when the codec loses power (S3, or the power off of a hibernation) the codec and the
++// amps come back reset, and resume only replays cached HDA verbs - the speakers stay silent
++// the GPIO mask and direction show it: the boot setup leaves them at board specific values
++// that nothing changes afterwards, so they are saved at the end of it and resume runs the
++// boot setup again when the codec no longer reads the same
++// after S3 everything reads 0; after a hibernate restore a MacBookPro14,3 read mask and
++// direction 0x20 instead of 0x27/0x22 (GPIO 5, the amps reset, driven low by the firmware)
++// and a MacBookPro14,2 read mask 0
++// a runtime resume (power_save) keeps the GPIOs, so nothing is run again then
++// GPIO data is not compared - inputs such as the CS42L83 interrupt line change it
++static void cs_8409_apple_save_gpio_state(struct hda_codec *codec)
++{
++        struct cs8409_apple_spec *spec = codec->spec;
++
++        spec->boot_gpio_mask = snd_hda_codec_read(codec, codec->core.afg, 0, AC_VERB_GET_GPIO_MASK, 0);
++        spec->boot_gpio_dir = snd_hda_codec_read(codec, codec->core.afg, 0, AC_VERB_GET_GPIO_DIRECTION, 0);
++        codec_info(codec, "cs_8409_apple_save_gpio_state GPIO mask 0x%02x direction 0x%02x after the boot setup\n",
++                   spec->boot_gpio_mask, spec->boot_gpio_dir);
++}
++
++static int cs_8409_apple_lost_state(struct hda_codec *codec)
++{
++        struct cs8409_apple_spec *spec = codec->spec;
++        unsigned int gpio_mask, gpio_dir;
++
++        // nothing saved - the boot setup has not finished or set no GPIOs
++        if (!spec->boot_gpio_mask)
++                return 0;
++        gpio_mask = snd_hda_codec_read(codec, codec->core.afg, 0, AC_VERB_GET_GPIO_MASK, 0);
++        gpio_dir = snd_hda_codec_read(codec, codec->core.afg, 0, AC_VERB_GET_GPIO_DIRECTION, 0);
++        // a codec that does not answer reads all ones - nothing to set up then
++        if (gpio_mask == 0xffffffff)
++                return 0;
++        if (gpio_mask == spec->boot_gpio_mask && gpio_dir == spec->boot_gpio_dir)
++                return 0;
++        codec_info(codec, "cs_8409_apple_lost_state codec lost its setup (GPIO mask 0x%02x direction 0x%02x, after the boot setup 0x%02x 0x%02x), running the boot setup again\n",
++                   gpio_mask, gpio_dir, spec->boot_gpio_mask, spec->boot_gpio_dir);
++        return 1;
++}
++
+ static int cs_8409_apple_resume(struct hda_codec *codec)
+ {
+         myprintk("snd_hda_intel: cs_8409_apple_resume\n");
+@@ -1652,6 +1700,21 @@ static int cs_8409_apple_resume(struct hda_codec *codec)
+         else
+                 { myprintk("snd_hda_intel: cs_8409_apple_resume pm event %d UNKNOWN!!\n", codec->core.dev.power.power_state.event); }
+ 	myprintk("snd_hda_intel: cs_8409_apple_resume codec_suspended %d\n", spec->codec_suspended);
++        if (cs_8409_apple_lost_state(codec))
++        {
++                if (cs_8409_boot_setup(codec) < 0)
++                        codec_err(codec, "cs_8409_apple_resume boot setup failed\n");
++                // a stream kept open over the suspend is only prepared again, not reopened,
++                // so its init count (reset at open) would skip the play/capture setup on the
++                // codec the boot setup just reset - a held capture then delivers no samples
++                spec->play_init = 0;
++                spec->play_init_count = 0;
++                spec->capture_init = 0;
++                spec->capture_init_count = 0;
++                spec->headset_play_format_setup_needed = 1;
++                spec->headset_capture_format_setup_needed = 1;
++                cs_8409_apple_save_gpio_state(codec);
++        }
+         // code copied from default resume patch ops
+ 	if (codec->patch_ops.init)
+ 	        codec->patch_ops.init(codec);
+@@ -3674,6 +3737,8 @@ static int patch_cs8409_apple(struct hda_codec *codec)
+        if (err < 0)
+                goto error;
+ 
++       cs_8409_apple_save_gpio_state(codec);
++
+        // update the headset phase
+        spec->headset_phase = 2;
+ 
+diff --git a/patch_cirrus/patch_cs8409.h b/patch_cirrus/patch_cs8409.h
+index 8b1826e..63552e4 100644
+--- a/patch_cirrus/patch_cs8409.h
++++ b/patch_cirrus/patch_cs8409.h
+@@ -417,6 +417,11 @@ struct cs8409_spec {
+ 	int codec_suspended;
+ 	int subcodec_suspended;
+ 
++	// GPIO mask and direction as the boot setup left them
++	// resume compares the codec against these to see if it lost its setup
++	unsigned int boot_gpio_mask;
++	unsigned int boot_gpio_dir;
++
+ 	// add in specific nids for the intmike and linein as they seem to swap
+ 	// between macbook pros (14,3) and imacs (18,3)
+ 	int intmike_nid;
+diff --git a/patch_cs8409.h.diff b/patch_cs8409.h.diff
+index 0a892fa..34a13cf 100644
+--- a/patch_cs8409.h.diff
++++ b/patch_cs8409.h.diff
+@@ -425,7 +425,7 @@
+  	unsigned int suspended:1;
+  	unsigned int paged:1;
+  	unsigned int last_page;
+-@@ -342,6 +368,147 @@
++@@ -342,6 +368,152 @@
+  	unsigned int init_done:1;
+  	unsigned int build_ctrl_done:1;
+  
+@@ -478,6 +478,11 @@
+ +       int codec_suspended;
+ +       int subcodec_suspended;
+ +
+++       // GPIO mask and direction as the boot setup left them
+++       // resume compares the codec against these to see if it lost its setup
+++       unsigned int boot_gpio_mask;
+++       unsigned int boot_gpio_dir;
+++
+ +       // add in specific nids for the intmike and linein as they seem to swap
+ +       // between macbook pros (14,3) and imacs (18,3)
+ +       int intmike_nid;
+diff --git a/patch_patch_cs8409.h.diff b/patch_patch_cs8409.h.diff
+index 15c61aa..91357ba 100644
+--- a/patch_patch_cs8409.h.diff
++++ b/patch_patch_cs8409.h.diff
+@@ -430,7 +430,7 @@ index d0b725c..d8b5232 100644
+  	unsigned int suspended:1;
+  	unsigned int paged:1;
+  	unsigned int last_page;
+-@@ -339,6 +365,147 @@
++@@ -339,6 +365,152 @@
+  	unsigned int init_done:1;
+  	unsigned int build_ctrl_done:1;
+  
+@@ -483,6 +483,11 @@ index d0b725c..d8b5232 100644
+ +	int codec_suspended;
+ +	int subcodec_suspended;
+ +
+++	// GPIO mask and direction as the boot setup left them
+++	// resume compares the codec against these to see if it lost its setup
+++	unsigned int boot_gpio_mask;
+++	unsigned int boot_gpio_dir;
+++
+ +	// add in specific nids for the intmike and linein as they seem to swap
+ +	// between macbook pros (14,3) and imacs (18,3)
+ +	int intmike_nid;

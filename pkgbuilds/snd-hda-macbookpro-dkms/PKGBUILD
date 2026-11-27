@@ -1,0 +1,76 @@
+pkgname=snd-hda-macbookpro-dkms
+pkgver=0.1.r90.g1931615
+pkgrel=1
+pkgdesc='Apple CS8409 speaker codec with GPIO restoration on resume'
+arch=('x86_64')
+license=('GPL-2.0-only')
+url='https://github.com/davidjo/snd_hda_macbookpro'
+depends=('dkms')
+conflicts=('snd-hda-macbookpro-dkms-git')
+_commit=1931615d723899f64b352e9e7ed2368c21c49728
+_driver=https://raw.githubusercontent.com/davidjo/snd_hda_macbookpro/$_commit
+_linux=https://raw.githubusercontent.com/gregkh/linux/v7.2.15/sound/hda
+source=("$_linux/codecs/cirrus/cs8409.c"
+        "$_linux/codecs/cirrus/cs8409.h"
+        "$_linux/codecs/cirrus/cs8409-tables.c"
+        "$_linux/codecs/generic.h"
+        "$_linux/codecs/side-codecs/hda_component.h"
+        "$_linux/common/hda_local.h"
+        "$_linux/common/hda_auto_parser.h"
+        "$_linux/common/hda_jack.h"
+        "$_driver/patch_cirrus/cirrus_apple.h"
+        "$_driver/patch_cirrus/patch_cirrus_boot84.h"
+        "$_driver/patch_cirrus/patch_cirrus_new84.h"
+        "$_driver/patch_cirrus/patch_cirrus_real84.h"
+        "$_driver/patch_cirrus/patch_cirrus_real84_i2c.h"
+        "$_driver/patch_cirrus/patch_cirrus_hda_generic_copy.h"
+        "$_driver/patch_cirrus/patch_cirrus_apple.h"
+        "$_driver/patch_cirrus/patch_cs8409.h"
+        "$_driver/patch_cs8409.c.diff"
+        "$_driver/patch_cs8409.h.diff"
+        "$_driver/patch_patch_cs8409.h.diff"
+        'cs8409-resume-gpio.patch'
+        'dkms.conf')
+sha256sums=('24ed31af6d966a3bd055c4cb5e973500733c7f8c3a611b981f39c1d1a1798b06'
+            '90022b9e07da4ce06512eeb2a0e649681ff84364b548be064247bd98f37d0bfe'
+            '15bbfda8ad3bf245d0ecaf592ca9775c5c196a4a358c11a50a6cff6684996836'
+            '9175959750d86f715d15eb2e4c063a95861ed7d737418e9f55843b1af04446d6'
+            '71559a1d0d50d05e63b593dac96a041791292500dfedd606334804487fbcc8ae'
+            '21b31260451c5fd4868f030cad31b86012acd3e5091caaa39a902d648073d2a9'
+            '59c9e34e50f22e36ddc45dc22ca822838104e745884e6841bee73e65876a0716'
+            'b6af84afebab898958e2a972acab3783ed1849c826961f8333f01bd127572b49'
+            '50b36d087896a72a2fe90e8f5b0422fd2971cd2ca334343ee2fa6cd46695998f'
+            'c5efdcec9cdf9cfc5b4975b4d238cdad98e2c4302e0c4067c70b73234b185fb9'
+            '1209bbbd82194e9e945ec49f8d0dd5a82e4286c3409f7173aa102fe9f522c4db'
+            'ab4546b46d09536e1b01e63daa17dbcddf65b9d30c2ee35313c1c240b1735b1d'
+            '5becd39e05b8a27e7a337fc1651a4fe6c71d21be47c934cd76407351f24d4f5a'
+            'f405aa473b5aa0bfccb139a05e632dabe73af6aeb5757ab33d990c7571a3c281'
+            '6d7565460981e2cc2d98dfc2b31e87cfa6eadc31e11b771ae07b6e9c4ca63103'
+            '7356a60ffe64c6af4b1f8ad6be433614c1b5d22cb29edcdf36a68c3fd9445b44'
+            'c9bfb0f3b2f2c6622e24fd1b6a3742d00789fbe0a25d3471bc3fcd1abdbb7747'
+            '77a26fb2c4f35c106e5d82f989fb47827106cf512d6172242e0b3742f5cb6610'
+            '10507363ad29dc43747b14c975ad0d1663939aad6ef606f6c146833136e8d13a'
+            '34f45e4da57c98b49806dac3a8b9d57ea7434c217329a68a50ac253cc61f96a5'
+            '6a7a6e12817e2f0b7301cdd42768a80195cbca283a9f9b3b1a6ed5ede54ec6d4')
+
+prepare() {
+  mkdir -p apple/patch_cirrus module/{codecs/{cirrus,side-codecs},common}
+  cp patch_*h cirrus_apple.h apple/patch_cirrus/
+  cp *.diff apple/
+  (cd apple && patch --fuzz=0 -Np1 < ../cs8409-resume-gpio.patch)
+  cp cs8409{.c,.h,-tables.c} module/codecs/cirrus/
+  cp generic.h module/codecs/
+  cp hda_component.h module/codecs/side-codecs/
+  cp hda_{local,auto_parser,jack}.h module/common/
+  cp apple/patch_cirrus/{cirrus_apple,patch_cirrus_*}.h module/codecs/cirrus/
+  (cd module && patch -Np1 < ../apple/patch_cs8409.c.diff && patch -Np1 < ../apple/patch_cs8409.h.diff)
+  printf '%s\n' 'obj-m := codecs/cirrus/' > module/Makefile
+  printf '%s\n' 'obj-m := snd-hda-codec-cs8409.o' 'snd-hda-codec-cs8409-y := cs8409.o cs8409-tables.o' 'ccflags-y += -I$(src)/../../common -DAPPLE_PINSENSE_FIXUP -DAPPLE_CODECS -DCONFIG_SND_HDA_RECONFIG=1 -Wno-unused-variable -Wno-unused-function' > module/codecs/cirrus/Makefile
+}
+
+package() {
+  local dst="$pkgdir/usr/src/snd-hda-macbookpro-0.1"
+  install -d "$dst"
+  cp -r module/. "$dst/"
+  install -m644 dkms.conf "$dst/"
+}

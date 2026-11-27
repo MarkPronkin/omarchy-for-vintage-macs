@@ -1,0 +1,83 @@
+pkgname=macbookpro14-sleep-dkms
+pkgver=1
+pkgrel=1
+pkgdesc='Tested Intel Mac Alpine Ridge, BCM43602 and embedded-controller sleep fixes'
+arch=('x86_64')
+url='https://github.com/omacom/omarchy-pkgs'
+license=('GPL-2.0-only')
+depends=('dkms' 'python')
+makedepends=('git')
+_linux=https://kernel.googlesource.com/pub/scm/linux/kernel/git/stable/linux-stable/+archive/refs/tags/v7.2.15/drivers
+_omarchy=https://raw.githubusercontent.com/omacom/omarchy-pkgs/b571666ae77da6f1ce3eaff71130056bc8882896/pkgbuilds/linux-omarchy
+source=("linux-7.2.15-thunderbolt.tar.gz::$_linux/thunderbolt.tar.gz"
+        "linux-7.2.15-brcm80211.tar.gz::$_linux/net/wireless/broadcom/brcm80211.tar.gz"
+        "$_omarchy/0601-thunderbolt-updates.patch"
+        "$_omarchy/0602-thunderbolt-fixes.patch"
+        "$_omarchy/0605-thunderbolt-pcie-rescan-after-tunnel.patch"
+        "$_omarchy/0606-thunderbolt-fixes-2.patch"
+        "$_omarchy/0608-thunderbolt-fixes-3.patch"
+        "$_omarchy/0680-wifi-brcmfmac-pcie-ignore-missing-d3-ack-without-wowl.patch"
+        "$_omarchy/0681-wifi-brcmfmac-report-port-authorized-for-4-way-hs-offload.patch"
+        '0001-apple-alpine-ridge-s3.patch'
+        '0609-thunderbolt-keep-tb3-host-router-awake-in-s2idle.patch'
+        '0682-brcmfmac-bcm43602-keep-d0-on-suspend.patch'
+        'mbp143_ec_wake.c'
+        'dkms.conf'
+        'Makefile'
+        'policy'
+        'omarchy-macbookpro-sleep.service'
+        'omarchy-macbookpro-wake')
+noextract=('linux-7.2.15-thunderbolt.tar.gz' 'linux-7.2.15-brcm80211.tar.gz')
+# Gitiles regenerates archive timestamps. Verify the complete extracted trees,
+# including filenames, modes and file contents, before applying any patches.
+sha256sums=('SKIP' 'SKIP'
+            'cd5a65156674f88d6432452528d697291ffa3771c885b89b44aaf48affb83e50'
+            '25f3275a4652b20285fc03ec120b1f10329691d3b4ab37b0b376bf0ac487a2bf'
+            'ef66f6c32ac98a311b7437265b21a8c70746f1ea4dfbe28aff655e778d09c28b'
+            '6cfc7ed07d0cbf597e8cfbff6b9707d60153210beeb4ca11c61122376bf7d640'
+            '5a903ff2b8d06892a3e163e67e85d1a1ce96d1d6455e96fd8568d78255cec3ad'
+            '560a84bbf02acf823748e0b149ed9c29f7dab6ac301e4d2cb0d874732a33e85a'
+            'd6ff289e506774b71ed079f1b93de30474dd01b265e20c19e71837099677e681'
+            '3ca341e882748d8c673a038bc0c2989013168dae759b8b0e223177b795007ccb'
+            '3f5c2711b2fd9e9fe3a3511078cc34f521b559dea3888e0ffbfba1327f594915'
+            'fe67c659096e64f30ce92588133b06a4e38bbf204816a353619b2cccb290348c'
+            '280db6ca6cee42c53602045bd68d4e5d1f9c3f1732549d745d8d4c4dec3434df'
+            '721557822a6be868d580180f6a1447358457236eda85ef1e3f25804a67c2c96e'
+            '17eb987507627d458a7e9d5bb4455acc3a2515b20c16df0c05068a55b94155bd'
+            '1fc0fbe6c169353e7557147ef44a8fc3413e2cbe57ffa4782ff9c943935b6e37'
+            'ee6ee8ff10b5678b35b58c3e326725871faae71bc85cc782c575244b12d85228'
+            '6d14f275d150d29f607a90f6215631a0d3b066256277129c87ffed275c699c5e')
+
+unpack_driver() {
+  local path=$1 expected=$2
+  mkdir -p "$path"
+  bsdtar -xf "$srcdir/linux-7.2.15-${path##*/}.tar.gz" -C "$path"
+  (cd "$path" && tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w -cf - . | sha256sum) | grep -Fxq "$expected  -"
+}
+
+prepare() {
+  mkdir -p module/ec
+  cd module
+  unpack_driver drivers/thunderbolt '63f739e8e1322107822bed74fbab4f31fec71437c21c62c8af3333c981ae5657'
+  unpack_driver drivers/net/wireless/broadcom/brcm80211 'c8baeee0c397421ec6eb822457d72b582a0ec86b960dbde738270e0d4b5396c6'
+  # Follow the distribution's patch order before applying the board fixes.
+  # The kernel's installed headers already contain the accompanying header changes.
+  local patch
+  for patch in "$srcdir"/{0601,0602,0605,0606,0608,0680,0681}-*.patch; do
+    git apply --include='drivers/thunderbolt/*' --include='drivers/net/wireless/broadcom/brcm80211/*' "$patch"
+  done
+  for patch in "$srcdir"/{0001,0609,0682}-*.patch; do
+    patch --fuzz=0 -Np1 < "$patch"
+  done
+  cp "$srcdir/mbp143_ec_wake.c" ec/
+  echo 'obj-m := mbp143_ec_wake.o' > ec/Makefile
+}
+
+package() {
+  local dst="$pkgdir/usr/src/macbookpro14-sleep-$pkgver"
+  install -Dm644 Makefile dkms.conf -t "$dst"
+  cp -r module/{drivers,ec} "$dst/"
+  install -Dm755 policy -t "$pkgdir/usr/lib/macbookpro14-sleep"
+  install -Dm755 omarchy-macbookpro-wake -t "$pkgdir/usr/lib/systemd/system-sleep"
+  install -Dm644 omarchy-macbookpro-sleep.service -t "$pkgdir/usr/lib/systemd/system"
+}

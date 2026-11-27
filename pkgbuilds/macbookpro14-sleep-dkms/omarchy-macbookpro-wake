@@ -1,0 +1,10 @@
+#!/bin/bash
+# An existing administrator-managed suspend hook owns these sysfs values.
+[[ ! -e /etc/systemd/system/systemd-suspend.service.d/80-mbp143-s3.conf ]] || exit 0
+[[ $(cat /sys/class/dmi/id/product_name 2>/dev/null) == MacBookPro14,3 &&
+  $(uname -r) == 7.2.15-4-omarchy && -e /sys/module/amdgpu/parameters/mbp143_gmux_runpm ]] || exit 0
+[[ ${SYSTEMD_SLEEP_ACTION:-$2} == suspend ]] || exit 0
+case $1 in
+  pre) exec /usr/lib/macbookpro14-sleep/policy prepare ;;
+  post) exec /usr/lib/macbookpro14-sleep/policy restore ;;
+esac

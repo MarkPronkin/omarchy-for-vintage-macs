@@ -1,0 +1,71 @@
+#!/usr/bin/python3 -I
+"""Put the MacBookPro14,3 Touch Bar to sleep and restore its panel on wake."""
+
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+def set_firmware_power(awake):
+    port = Path("/proc/acpi/call")
+    if not port.exists():
+        subprocess.run(["/usr/bin/modprobe", "acpi_call"], check=True)
+    port.write_text(r"\_SB.PCI0.XHC1.RHUB.ASOC.SOCW " + str(int(awake)))
+    result = port.read_bytes().split(b"\0", 1)[0]
+    if result != b"0x0":
+        raise RuntimeError(f"SOCW({int(awake)}) returned {result!r}")
+
+
+def wake_panel():
+    # The DRM driver parks the panel with feature report 3 on T1 interface 6.
+    # Send the matching wake report once the HID interface is available.
+    report = bytes((3, 2, 0xf4, 1)) + bytes(11)
+    set_feature = 0xc00f4806  # HIDIOCSFEATURE(15) on x86_64
+    get_feature = 0xc00f4807  # HIDIOCGFEATURE(15)
+    for attempt in range(10):
+        try:
+            nodes = Path("/sys/bus/hid/devices").glob("0003:05AC:8600.*/hidraw/hidraw*")
+            for node in nodes:
+                interface = node.resolve().parents[2]
+                if not interface.name.endswith(":2.6"):
+                    continue
+                with (Path("/dev") / node.name).open("r+b", buffering=0) as device:
+                    fcntl.ioctl(device, set_feature, report)
+                    current = bytearray([3]) + bytearray(14)
+                    fcntl.ioctl(device, get_feature, current)
+                    if current[1] == 2:
+                        return
+        except OSError:
+            if attempt == 9:
+                raise
+        if attempt < 9:
+            time.sleep(0.5)
+    raise RuntimeError("T1 HID interface did not acknowledge panel wake")
+
+
+def main():
+    phase, operation = sys.argv[1:]
+    if os.environ.get("SYSTEMD_SLEEP_ACTION", operation) != "suspend":
+        return
+    if Path("/sys/class/dmi/id/product_name").read_text().strip() != "MacBookPro14,3":
+        return
+    asoc = Path("/sys/bus/acpi/devices/APP7777:00/path")
+    if not asoc.exists() or asoc.read_text().strip() != r"\_SB_.PCI0.XHC1.RHUB.ASOC":
+        return
+    if not Path("/sys/module/appletbdrm").exists():
+        return
+    if phase == "pre":
+        set_firmware_power(False)
+    elif phase == "post":
+        set_firmware_power(True)
+        wake_panel()
+        subprocess.run(["/usr/bin/systemctl", "--no-block", "try-restart",
+                        "t1-touchbar-hw.service"], check=True)
+        print("Restored Touch Bar panel power and active brightness", flush=True)
+
+
+if __name__ == "__main__":
+    main()

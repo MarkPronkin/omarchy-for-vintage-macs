@@ -1,0 +1,23 @@
+# Mirror the maintainer's verified build in Omarchy's signed package channel.
+pkgname=fprintd-t1bridge
+pkgver=1.94.5
+pkgrel=17
+pkgdesc='fprintd with native duplicate detection support for T1Bridge'
+arch=('x86_64')
+url='https://github.com/standardagents/t1bridge'
+license=('GPL-2.0-or-later')
+groups=('fprint')
+depends=('dbus' 'glib2' 'glibc' 'libgcc' 'libfprint-t1bridge=1.94.100-20' 'pam' 'polkit' 'systemd' 'systemd-libs' 'libfprint-2.so=2-64')
+provides=('fprintd=1.94.5')
+conflicts=('fprintd')
+options=('!strip' '!debug')
+_archive="$pkgname-$pkgver-17-x86_64.pkg.tar.zst"
+_repo=https://linux.standardagents.ai/arch/standardagents/x86_64
+source=("$_repo/$_archive" "$_repo/$_archive.sig")
+noextract=("$_archive")
+validpgpkeys=('35B166F78B063B04DE1E3D913E6C4216EB03D371')
+sha256sums=('28dee1dca57980e257b156eeb875a039bd425b78b459998edcea871f860566c4' 'SKIP')
+
+package() {
+  bsdtar --no-same-owner -xf "$srcdir/$_archive" -C "$pkgdir" --exclude '.*'
+}

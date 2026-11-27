@@ -1,0 +1,28 @@
+pkgname=applespi-haptics-dkms
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Apple SPI keyboard and trackpad driver with verified actuator profiles'
+arch=('x86_64')
+url='https://github.com/MarkPronkin/omarchy-trackpad-haptics'
+license=('GPL-2.0-only')
+depends=('dkms')
+conflicts=('macbook12-spi-driver-dkms')
+_linux=https://raw.githubusercontent.com/gregkh/linux/v7.2.15/drivers/input/keyboard
+source=("$_linux/applespi.c" "$_linux/applespi.h" "$_linux/applespi_trace.h" 'applespi-click.patch' 'dkms.conf')
+sha256sums=('8c56a8c96c71b433a4d75c3fca64e42135030f1a586120adf3a32027a4729af8'
+            'c4e26519ce6e7f8fe194832780e5f575ea0c6ae673d05651a6135a863cb8a52e'
+            '3a9b92cb905dcbfa131b58ac8e9b5cb8c481cfe0943aec9d78999df0a3a61130'
+            '30e2e9b9f290e74f9830b927851cf3343fbae7ae3d2b561e6217640c4bb637db'
+            '46319aae821376d8203e42a18a63fe623631890df61bf0c771a0cab803d0fd26')
+
+prepare() {
+  mkdir -p driver
+  cp applespi.c applespi.h applespi_trace.h driver/
+  (cd driver && patch --fuzz=0 -Np1 < ../applespi-click.patch)
+}
+
+package() {
+  local module="$pkgdir/usr/src/applespi-haptics-$pkgver"
+  install -Dm644 -t "$module" driver/* dkms.conf
+  printf '%s\n' 'obj-m := applespi.o' 'ccflags-y += -I$(src)' > "$module/Makefile"
+}

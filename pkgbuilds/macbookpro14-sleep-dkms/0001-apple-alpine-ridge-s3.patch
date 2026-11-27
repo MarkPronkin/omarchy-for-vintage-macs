@@ -1,0 +1,245 @@
+From: Francisco Beltrán Millalén <fbeltranmillalen@gmail.com>
+Subject: [PATCH] thunderbolt: Call SXFP() before suspending Apple Alpine Ridge
+
+Adapted to Omarchy 7.2.15-4. Keep this kernel's default PCI operations,
+check the plug-events capability, and retain the existing control channel
+until the firmware call has completed.
+Upstream: https://lore.kernel.org/linux-usb/20261021141444.10632-1-fbeltranmillalen@gmail.com/
+
+--- a/drivers/thunderbolt/acpi.c
++++ b/drivers/thunderbolt/acpi.c
+@@ -8,6 +8,7 @@
+ 
+ #include <linux/acpi.h>
+ #include <linux/pm_runtime.h>
++#include <linux/suspend.h>
+ 
+ #include "tb.h"
+ 
+@@ -277,6 +278,52 @@
+ int tb_acpi_power_off_retimers(struct tb_port *port)
+ {
+ 	return tb_acpi_retimer_set_power(port, false);
++}
++
++/**
++ * tb_acpi_force_power() - Call SXFP(0) when entering system sleep
++ * @tb: Domain that is being suspended
++ *
++ * On Apple systems with Alpine Ridge the PCIe link to the upstream port
++ * of the controller does not come up on resume from system sleep if a
++ * device is connected, unless SXFP(0) ("Sx Force Power") under the NHI
++ * is called before entering it. Bit 26 of plug events CS_20 must be
++ * clear when SXFP(0) is called, otherwise the router is turned off and
++ * does not come back on resume.
++ *
++ * Must be called with @tb->lock held, before the domain is suspended:
++ * clearing the bit needs the control channel, and SXFP(0) does not help
++ * once the router has been put to sleep.
++ */
++void tb_acpi_force_power(struct tb *tb)
++{
++	struct tb_switch *sw = tb->root_switch;
++	struct acpi_device *adev;
++	acpi_status status;
++
++	if (!sw || !sw->cap_plug_events || tb_switch_is_icm(sw))
++		return;
++	/*
++	 * Only when firmware handles system suspend, as in
++	 * quirk_apple_poweroff_thunderbolt(): the OS does not know how to
++	 * power the controller back on. pm_suspend_in_progress() excludes
++	 * hibernation.
++	 */
++	if (!pm_suspend_in_progress() || !pm_suspend_via_firmware())
++		return;
++
++	adev = ACPI_COMPANION(tb->nhi->dev);
++	if (!adev || !acpi_has_method(adev->handle, "SXFP"))
++		return;
++
++	if (tb_switch_set_bit26(sw, false))
++		return;
++
++	tb_sw_dbg(sw, "ACPI: calling SXFP\n");
++	status = acpi_execute_simple_method(adev->handle, "SXFP", 0);
++	if (ACPI_FAILURE(status))
++		tb_sw_warn(sw, "ACPI: SXFP failed: %s\n",
++			   acpi_format_exception(status));
+ }
+ 
+ static bool tb_acpi_bus_match(struct device *dev)
+--- a/drivers/thunderbolt/domain.c
++++ b/drivers/thunderbolt/domain.c
+@@ -533,6 +533,8 @@
+ 	 * we actually have stopped the domain and the control channel.
+ 	 */
+ 	mutex_lock(&tb->lock);
++	if (tb->nhi->ops->pre_suspend_noirq)
++		tb->nhi->ops->pre_suspend_noirq(tb->nhi);
+ 	if (tb->cm_ops->suspend_noirq)
+ 		ret = tb->cm_ops->suspend_noirq(tb);
+ 	if (!ret)
+--- a/drivers/thunderbolt/nhi.h
++++ b/drivers/thunderbolt/nhi.h
+@@ -41,6 +41,7 @@
+ /**
+  * struct tb_nhi_ops - NHI specific optional operations
+  * @init: NHI specific initialization
++ * @pre_suspend_noirq: runs before the domain control channel is stopped
+  * @suspend_noirq: NHI specific suspend_noirq hook
+  * @resume_noirq: NHI specific resume_noirq hook
+  * @runtime_suspend: NHI specific runtime_suspend hook
+@@ -55,6 +56,7 @@
+  */
+ struct tb_nhi_ops {
+ 	int (*init)(struct tb_nhi *nhi);
++	void (*pre_suspend_noirq)(struct tb_nhi *nhi);
+ 	int (*suspend_noirq)(struct tb_nhi *nhi, bool wakeup);
+ 	int (*resume_noirq)(struct tb_nhi *nhi);
+ 	int (*runtime_suspend)(struct tb_nhi *nhi);
+--- a/drivers/thunderbolt/pci.c
++++ b/drivers/thunderbolt/pci.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <linux/pm_runtime.h>
++#include <linux/platform_data/x86/apple.h>
+ #include <linux/slab.h>
+ #include <linux/errno.h>
+ #include <linux/pci.h>
+@@ -251,6 +252,23 @@
+ }
+ 
+ static const struct tb_nhi_ops pci_nhi_default_ops = {
++	.pre_nvm_auth = nhi_pci_start_dma_port,
++	.post_nvm_auth = nhi_pci_complete_dma_port,
++	.request_ring_irq = nhi_pci_ring_request_msix,
++	.release_ring_irq = nhi_pci_ring_release_msix,
++	.shutdown = nhi_pci_release_irq,
++	.is_present = nhi_pci_is_present,
++	.init_interrupts = nhi_pci_init_msi,
++};
++
++static void ar_nhi_pre_suspend_noirq(struct tb_nhi *nhi)
++{
++	if (x86_apple_machine)
++		tb_acpi_force_power(dev_get_drvdata(nhi->dev));
++}
++
++static const struct tb_nhi_ops ar_nhi_ops = {
++	.pre_suspend_noirq = ar_nhi_pre_suspend_noirq,
+ 	.pre_nvm_auth = nhi_pci_start_dma_port,
+ 	.post_nvm_auth = nhi_pci_complete_dma_port,
+ 	.request_ring_irq = nhi_pci_ring_request_msix,
+@@ -541,14 +559,22 @@
+ 	},
+ 
+ 	/* Thunderbolt 3 */
+-	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_2C_NHI) },
+-	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_4C_NHI) },
+-	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_USBONLY_NHI) },
+-	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_LP_NHI) },
+-	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_LP_USBONLY_NHI) },
+-	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_C_2C_NHI) },
+-	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_C_4C_NHI) },
+-	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_C_USBONLY_NHI) },
++	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_2C_NHI),
++	  .driver_data = (kernel_ulong_t)&ar_nhi_ops },
++	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_4C_NHI),
++	  .driver_data = (kernel_ulong_t)&ar_nhi_ops },
++	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_USBONLY_NHI),
++	  .driver_data = (kernel_ulong_t)&ar_nhi_ops },
++	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_LP_NHI),
++	  .driver_data = (kernel_ulong_t)&ar_nhi_ops },
++	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_LP_USBONLY_NHI),
++	  .driver_data = (kernel_ulong_t)&ar_nhi_ops },
++	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_C_2C_NHI),
++	  .driver_data = (kernel_ulong_t)&ar_nhi_ops },
++	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_C_4C_NHI),
++	  .driver_data = (kernel_ulong_t)&ar_nhi_ops },
++	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ALPINE_RIDGE_C_USBONLY_NHI),
++	  .driver_data = (kernel_ulong_t)&ar_nhi_ops },
+ 	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_TITAN_RIDGE_2C_NHI) },
+ 	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_TITAN_RIDGE_4C_NHI) },
+ 	{ PCI_VDEVICE(INTEL, PCI_DEVICE_ID_INTEL_ICL_NHI0),
+--- a/drivers/thunderbolt/switch.c
++++ b/drivers/thunderbolt/switch.c
+@@ -4031,6 +4031,38 @@
+ }
+ 
+ /**
++ * tb_switch_set_bit26() - Set or clear bit 26 of plug events CS_20
++ * @sw: Alpine Ridge router
++ * @value: %true to set the bit, %false to clear it
++ *
++ * On Apple systems the firmware can set this bit when it resumes the
++ * NHI. While it is set, SXFP(0) turns the router off and it does not
++ * come back on resume.
++ *
++ * Return: %0 on success, negative errno otherwise.
++ */
++int tb_switch_set_bit26(struct tb_switch *sw, bool value)
++{
++	unsigned int offset = sw->cap_plug_events + TB_PLUG_EVENTS_CS_20;
++	u32 val;
++	int ret;
++
++	ret = tb_sw_read(sw, &val, TB_CFG_SWITCH, offset, 1);
++	if (ret)
++		return ret;
++
++	if (!!(val & TB_PLUG_EVENTS_CS_20_BIT26) == value)
++		return 0;
++
++	if (value)
++		val |= TB_PLUG_EVENTS_CS_20_BIT26;
++	else
++		val &= ~TB_PLUG_EVENTS_CS_20_BIT26;
++
++	return tb_sw_write(sw, &val, TB_CFG_SWITCH, offset, 1);
++}
++
++/**
+  * tb_switch_xhci_disconnect() - Disconnect internal xHCI
+  * @sw: Router whose xHCI to disconnect
+  *
+--- a/drivers/thunderbolt/tb.h
++++ b/drivers/thunderbolt/tb.h
+@@ -1098,6 +1098,8 @@
+ int tb_switch_xhci_connect(struct tb_switch *sw);
+ void tb_switch_xhci_disconnect(struct tb_switch *sw);
+ 
++int tb_switch_set_bit26(struct tb_switch *sw, bool value);
++
+ int tb_port_state(struct tb_port *port);
+ int tb_wait_for_port(struct tb_port *port, bool wait_if_unplugged);
+ int tb_port_add_nfc_credits(struct tb_port *port, int credits);
+@@ -1523,6 +1525,7 @@
+ void tb_acpi_exit(void);
+ int tb_acpi_power_on_retimers(struct tb_port *port);
+ int tb_acpi_power_off_retimers(struct tb_port *port);
++void tb_acpi_force_power(struct tb *tb);
+ #else
+ static inline bool tb_acpi_add_links(struct tb_nhi *nhi) { return false; }
+ 
+@@ -1536,6 +1539,7 @@
+ static inline void tb_acpi_exit(void) { }
+ static inline int tb_acpi_power_on_retimers(struct tb_port *port) { return 0; }
+ static inline int tb_acpi_power_off_retimers(struct tb_port *port) { return 0; }
++static inline void tb_acpi_force_power(struct tb *tb) { }
+ #endif
+ 
+ #ifdef CONFIG_DEBUG_FS
+--- a/drivers/thunderbolt/tb_regs.h
++++ b/drivers/thunderbolt/tb_regs.h
+@@ -563,6 +563,9 @@
+ #define TB_PLUG_EVENTS_CS_1_LOW_DPIN_DISABLE	BIT(5)
+ #define TB_PLUG_EVENTS_CS_1_HIGH_DPIN_DISABLE	BIT(6)
+ 
++#define TB_PLUG_EVENTS_CS_20			0x14
++#define TB_PLUG_EVENTS_CS_20_BIT26		BIT(26)
++
+ #define TB_PLUG_EVENTS_PCIE_WR_DATA		0x1b
+ #define TB_PLUG_EVENTS_PCIE_CMD			0x1c
+ #define TB_PLUG_EVENTS_PCIE_CMD_DW_OFFSET_MASK	GENMASK(9, 0)

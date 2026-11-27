@@ -1,0 +1,20 @@
+# Mirror the maintainer's verified build in Omarchy's signed package channel.
+pkgname=t1bridge-omarchy
+pkgver=0.2.2
+pkgrel=1
+pkgdesc='Optional Omarchy desktop integration for T1Bridge'
+arch=('x86_64')
+url='https://github.com/standardagents/t1bridge-omarchy'
+license=('MIT')
+depends=('brightnessctl' 'coreutils' 'iio-sensor-proxy' 'bash' 'gawk' 'jq' 'libpulse' 'omarchy>=4.0.1' 'systemd' 't1bridge>=0.1.0')
+options=('!strip' '!debug')
+_archive="$pkgname-$pkgver-1-any.pkg.tar.zst"
+_repo=https://linux.standardagents.ai/arch/standardagents/x86_64
+source=("$_repo/$_archive" "$_repo/$_archive.sig")
+noextract=("$_archive")
+validpgpkeys=('35B166F78B063B04DE1E3D913E6C4216EB03D371')
+sha256sums=('37a4d1f785fcc5a395f0128511c05c2554cbae31ebf75960332473f5dbb40b99' 'SKIP')
+
+package() {
+  bsdtar --no-same-owner -xf "$srcdir/$_archive" -C "$pkgdir" --exclude '.*'
+}

@@ -1,0 +1,14 @@
+pkgname=omarchy-t1-panel-resume
+pkgver=1
+pkgrel=1
+pkgdesc='Restore the MacBookPro14,3 T1 display and brightness across suspend'
+arch=('x86_64')
+url='https://github.com/MarkPronkin/omarchy-for-vintage-macs'
+license=('MIT')
+depends=('python' 'acpi_call-dkms' 't1bridge')
+source=('omarchy-t1-panel')
+sha256sums=('ba948d04b3306ed0c502e0e78d288893085795457a0b5e67ff439ecbdd13a127')
+
+package() {
+  install -Dm755 omarchy-t1-panel -t "$pkgdir/usr/lib/systemd/system-sleep"
+}

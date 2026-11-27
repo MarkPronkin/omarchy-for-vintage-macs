@@ -1,0 +1,44 @@
+pkgname=trackpad-haptics
+pkgver=0.1.0
+pkgrel=13
+pkgdesc='Apple SPI click strength, desktop haptics and settings for Omarchy'
+url='https://github.com/MarkPronkin/omarchy-trackpad-haptics'
+arch=('x86_64')
+license=('MIT' 'GPL-2.0-only')
+depends=('gtk4>=4.18' 'libadwaita' 'gtk4-layer-shell' 'qt6-declarative' 'systemd')
+makedepends=('cargo' 'qt6-base')
+options=('!lto' '!debug')
+# Source distribution of the MIT application, including desktop feedback.
+source=('trackpad-haptics-source.tar.gz' '75-trackpad-haptics.rules' 'Feedback.qml' 'media-key-holds.lua')
+sha256sums=('daf2324f17024c5963d05e70dc7cb24699fc56d96b5505e0fc8b83acedecfc79'
+            '7199bbc5eccf324cf83bf8d65ce632f627ce08aaa86a24cf101f48c8b766681a'
+            '55bbec9c7e1a8e6af3ae40b96632012c10f105092c8b84fce684e4a55ab7e730'
+            '4635c05d991bd64ee0a707c5595afe2181156ad6c71c5643694f99b5e959f494')
+
+prepare() {
+  cd "$pkgname"
+  cargo fetch --locked
+}
+
+build() {
+  cd "$pkgname"
+  ./bin/build
+}
+
+package() {
+  install -Dm644 Feedback.qml media-key-holds.lua -t "$pkgdir/usr/share/trackpad-haptics"
+  install -Dm644 75-trackpad-haptics.rules -t "$pkgdir/usr/lib/udev/rules.d"
+  install -d "$pkgdir/usr/lib/sysusers.d"
+  echo 'g trackpad-haptics -' > "$pkgdir/usr/lib/sysusers.d/trackpad-haptics.conf"
+  cd "$pkgname"
+  install -Dm755 build/trackpad-haptics -t "$pkgdir/usr/bin"
+  install -Dm755 build/{player,superwhisper} -t "$pkgdir/usr/lib/$pkgname"
+  install -Dm755 build/qml/TrackpadHaptics/*.so -t "$pkgdir/usr/lib/qt6/qml/TrackpadHaptics"
+  install -Dm644 build/qml/TrackpadHaptics/qmldir -t "$pkgdir/usr/lib/qt6/qml/TrackpadHaptics"
+  install -Dm644 systemd/trackpad-haptics{.socket,.service,-superwhisper.service} -t "$pkgdir/usr/lib/systemd/user"
+  install -d "$pkgdir/usr/lib/systemd/user/superwhisper.service.wants"
+  ln -s ../trackpad-haptics-superwhisper.service "$pkgdir/usr/lib/systemd/user/superwhisper.service.wants/"
+  install -Dm644 pkgbuild/*.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 pkgbuild/*.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

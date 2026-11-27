@@ -1,0 +1,2 @@
+# Grant access to the two actuator controls, including after driver rebind.
+ACTION=="add|bind", SUBSYSTEM=="spi", DRIVER=="applespi", KERNEL=="spi-APP000D:00", TEST=="click_strength", RUN+="/usr/bin/chgrp trackpad-haptics /sys%p/click_strength /sys%p/haptic_click", RUN+="/usr/bin/chmod g+w /sys%p/click_strength /sys%p/haptic_click"

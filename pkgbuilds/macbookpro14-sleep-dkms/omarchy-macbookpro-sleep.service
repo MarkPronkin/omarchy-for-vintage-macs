@@ -1,0 +1,16 @@
+[Unit]
+Description=Select suspend-to-idle on the tested MacBook Pro graphics and sleep drivers
+ConditionKernelVersion=7.2.15-4-omarchy
+ConditionKernelCommandLine=!mem_sleep_default
+ConditionPathExists=/sys/module/amdgpu/parameters/mbp143_gmux_runpm
+ConditionPathExists=!/etc/systemd/system/mbp143-s2idle.service
+After=systemd-modules-load.service
+Before=sleep.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/macbookpro14-sleep/policy select-s2idle
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

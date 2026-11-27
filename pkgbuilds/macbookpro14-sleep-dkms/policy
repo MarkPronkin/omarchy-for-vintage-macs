@@ -1,0 +1,97 @@
+#!/usr/bin/python3 -I
+"""Select and prepare system sleep on the MacBookPro14,3."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+PCI = Path("/sys/bus/pci/devices")
+STATE = Path("/run/omarchy-macbookpro14-sleep/policy.json")
+HARDWARE = (
+    ("0000:01:00.0", "0x1002", "0x67ef", "amdgpu"),
+    ("0000:01:00.1", "0x1002", "0xaae0", "snd_hda_intel"),
+    ("0000:02:00.0", "0x144d", "0xa804", "nvme"),
+    ("0000:03:00.0", "0x14e4", "0x43ba", "brcmfmac"),
+)
+
+
+def read(path):
+    return path.read_text().strip()
+
+
+def select_s2idle():
+    if read(Path("/sys/class/dmi/id/product_name")) != "MacBookPro14,3":
+        return
+    drivers = {"thunderbolt": "61DADEECEC7F1FB2DD13245",
+               "brcmfmac": "74968875120C8849213346B"}
+    subprocess.run(["/usr/bin/modprobe", "-a", *drivers], check=True)
+    for name, version in drivers.items():
+        if read(Path("/sys/module") / name / "srcversion") != version:
+            print(f"Keeping the current sleep mode with the loaded {name} driver")
+            return
+    subprocess.run(["/usr/bin/modprobe", "mbp143_ec_wake"], check=True)
+    Path("/sys/power/mem_sleep").write_text("s2idle")
+
+
+def restore():
+    if not STATE.exists():
+        return
+    errors = []
+    for path, value in reversed(json.loads(STATE.read_text())):
+        try:
+            Path(path).write_text(value)
+        except OSError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise RuntimeError("; ".join(errors))
+    STATE.unlink()
+
+
+def deep_changes():
+    changes = []
+    for address, vendor, device, driver in HARDWARE:
+        node = PCI / address
+        if not (node / "driver").exists() or (node / "driver").resolve().name != driver:
+            continue
+        if (read(node / "vendor"), read(node / "device")) != (vendor, device):
+            continue
+        if address.startswith("0000:01:00."):
+            changes.append((node / "power/control", "on"))
+        changes.append((node / "d3cold_allowed", "0"))
+    return changes
+
+
+def prepare():
+    restore()
+    if read(Path("/sys/class/dmi/id/product_name")) != "MacBookPro14,3":
+        return
+    mode = read(Path("/sys/power/mem_sleep"))
+    if "[deep]" in mode:
+        changes = deep_changes()
+    elif "[s2idle]" in mode:
+        changes = []
+        for vendor in Path("/sys/bus/usb/devices").glob("*/idVendor"):
+            dev = vendor.parent
+            try:
+                if read(vendor) == "05ac" and read(dev / "idProduct") == "8600":
+                    changes.append((dev / "power/wakeup", "disabled"))
+            except FileNotFoundError:
+                continue  # A USB device disconnected during enumeration.
+    else:
+        return
+
+    original = [(str(path), read(path)) for path, _ in changes]
+    STATE.parent.mkdir(mode=0o700, exist_ok=True)
+    temporary = STATE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(original))
+    temporary.replace(STATE)
+    try:
+        for path, value in changes:
+            path.write_text(value)
+    except OSError:
+        restore()
+        raise
+
+
+if __name__ == "__main__":
+    {"prepare": prepare, "restore": restore, "select-s2idle": select_s2idle}[sys.argv[1]]()

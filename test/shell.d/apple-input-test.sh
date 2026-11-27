@@ -252,3 +252,14 @@ echo 1 >"$nvme/d3cold_allowed"
 run bash -eu "$nvme_fix"
 [[ $(<"$nvme/d3cold_allowed") == 1 && $(<"$work/rules/80-omarchy-apple-nvme-suspend.rules") == custom ]] || fail "custom NVMe policy replaced"
 pass "NVMe follows the controller, preserves custom rules and excludes the 15-inch Radeon"
+
+# User finalization in a clean install runs without interactive sudo.
+echo MacBookPro13,2 >"$model"
+echo 8600 >"$usb/idProduct"
+run env OMARCHY_INSTALL_USER=installowner bash -eu "$ROOT/install/hardware/apple/input.sh"
+grep -qx 'group -aG t1bridge installowner' "$work/calls" || fail "system phase missed the install owner's T1 group"
+for attempt in 1 2; do
+  run env OMARCHY_INSTALL_USER= bash -eu "$ROOT/install/hardware/apple/input.sh"
+done
+[[ $(grep -c '^t1bridge$' "$work/state/provisioning/groups") == 1 ]] || fail "deferred T1 group grant not recorded once"
+pass "T1 group access is ready before unprivileged owner finalization"

@@ -15,7 +15,7 @@ cp "$ROOT/test/shell.d/fixtures/apple-input-command" "$work/bin/mock"
 for cmd in pacman sudo systemctl usermod ufw ip6tables modinfo dkms udevadm uname pactl omarchy-audio-tuning omarchy-boot-rebuild; do ln -s mock "$work/bin/$cmd"; done
 run() {
   bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc \
-    --bind "$work" "$work" --bind "$work/sys" /sys --bind "$work/dev" /dev/dri \
+    --bind "$work" "$work" "${sys_bind:---bind}" "$work/sys" /sys --bind "$work/dev" /dev/dri \
     --tmpfs /var/lib --bind "$work/state" /var/lib/omarchy --bind "$work/bridge" /var/lib/t1bridge \
     --bind "$work/network" /etc/systemd/network --bind "$work/rules" /etc/udev/rules.d \
     --tmpfs /etc/systemd/system --bind "$work/system" /etc/systemd/system/multi-user.target.wants --bind "$work/run-udev" /run/udev \
@@ -244,9 +244,16 @@ echo MacBookPro13,2 >"$model"
 echo 0x018002 >"$nvme/class"
 echo 0x2003 >"$nvme/device"
 echo 1 >"$nvme/d3cold_allowed"
+rule_file="$work/rules/80-omarchy-apple-nvme-suspend.rules"
+rm "$rule_file"
+sys_bind=--ro-bind run env SYSTEMD_IN_CHROOT=1 bash -eu "$nvme_fix"
+[[ $(<"$nvme/d3cold_allowed") == 1 ]] || fail "installer changed live NVMe power"
+grep -Fq 'ATTR{device}=="0x2003"' "$rule_file" || fail "installer missed the persistent S3X rule"
+# An R4 installation already has the bind-only version of these rules.
+sed -i 's/add|bind/bind/g' "$rule_file"
 run bash -eu "$nvme_fix"
 [[ $(<"$nvme/d3cold_allowed") == 0 ]] || fail "13-inch S3X missed"
-grep -Fq 'ATTR{device}=="0x2003"' "$work/rules/80-omarchy-apple-nvme-suspend.rules" || fail "S3X rule missing"
+grep -Fq 'ACTION=="add|bind"' "$rule_file" || fail "existing rule missed boot-time coldplug"
 echo custom >"$work/rules/80-omarchy-apple-nvme-suspend.rules"
 echo 1 >"$nvme/d3cold_allowed"
 run bash -eu "$nvme_fix"

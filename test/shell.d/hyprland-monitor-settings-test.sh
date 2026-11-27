@@ -162,7 +162,10 @@ io.open = function(path, ...)
   return real_open(path, ...)
 end
 if intel_panel then
-  io.popen = function() return {read = function() return "eDP-1" end, close = function() end} end
+  io.popen = function()
+    local lines = {"eDP-1", "/generated.icc"}
+    return {read = function() return table.remove(lines, 1) end, close = function() end}
+  end
 end
 package.loaded["default.hypr.wide-gamut"] = nil
 require("default.hypr.wide-gamut")
@@ -194,10 +197,12 @@ run_lua "apple = false $wide_gamut_rules"'
 check(applied[1].cm == nil and applied[2].cm == nil, "changes no rule off Apple Silicon")
 ' || fail "monitors keep sRGB off Apple Silicon"
 run_lua "apple = false intel_panel = true $wide_gamut_rules"'
-check(applied[1].output == "eDP-1" and applied[1].cm == "edid", "sets the matching internal panel")
+check(applied[1].output == "eDP-1" and applied[1].icc == "/generated.icc", "sets the matching internal panel")
 hl.monitor({ output = "DP-2", scale = 2 })
 check(applied[#applied].cm == nil, "leaves an external display alone")
 hl.monitor({ output = "eDP-1", icc = "/custom.icc" })
 check(applied[#applied].cm == nil and applied[#applied].icc == "/custom.icc", "respects the chosen ICC")
+hl.monitor({ output = "eDP-1", scale = 2 })
+check(applied[#applied].icc == "/custom.icc", "a mode change retains the chosen ICC")
 ' || fail "Intel Mac panel color settings"
 pass "EDID color follows the supported Apple displays and preserves an explicit ICC"

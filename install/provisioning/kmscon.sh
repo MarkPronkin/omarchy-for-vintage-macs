@@ -55,6 +55,15 @@ omarchy_kmscon_face() {
 omarchy_kmscon_font_size() {
   local w h size
   { IFS=, read -r w h </sys/class/graphics/fb0/virtual_size; } 2>/dev/null || { w=1280 h=800; }
+  if [[ -n ${panel_mode:-} ]]; then
+    w=${panel_mode%x*} h=${panel_mode#*x}
+    # About 115 columns and at least 34 rows on a Retina panel. The
+    # configurator's logo takes 81 columns and its lists take ten rows.
+    size=$((w / 76))
+    ((h / 46 < size)) && size=$((h / 46))
+    printf '%s' "$size"
+    return
+  fi
   size=$((w / 108))
   ((h / 58 < size)) && size=$((h / 58))
   ((size < 14)) && size=14
@@ -64,7 +73,27 @@ omarchy_kmscon_font_size() {
 omarchy_kmscon() {
   local log=$1 keymap=$2 language=$3 color=${4#\#}
   local layout model variant options bright_red="247, 118, 142"
+  local panel_mode="" dir mode
+  local -a display_args=()
   shift 4
+  case $(cat /sys/class/dmi/id/product_name 2>/dev/null) in
+    MacBookPro13,2|MacBookPro14,3)
+      for dir in /sys/class/drm/card*-eDP-*; do
+        [[ -r $dir/status && $(<"$dir/status") == connected ]] || continue
+        read -r mode <"$dir/modes" || continue
+        [[ $mode =~ ^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$ ]] || continue
+        panel_mode=$mode
+        display_args=(--no-use-original-mode "--mode=$mode")
+        # On a single-GPU Mac and after the white-room GMUX handoff,
+        # ignore auxiliary GPUs (including the Touch Bar DRM surface).
+        local card=${dir##*/}
+        card=${card%%-*}
+        if [[ -r /sys/class/drm/$card/device/boot_vga && $(<"/sys/class/drm/$card/device/boot_vga") == 1 ]]; then
+          display_args+=(--gpus=primary)
+        fi
+        break
+      done ;;
+  esac
 
   # An OEM's colour stands in for the palette's bright red.
   [[ $color =~ ^[0-9a-fA-F]{6}$ ]] && bright_red="$((16#${color:0:2})), $((16#${color:2:2})), $((16#${color:4:2}))"
@@ -91,6 +120,7 @@ omarchy_kmscon() {
       --no-reset-env \
       --no-issue \
       --no-mouse \
+      "${display_args[@]}" \
       --dpms-timeout=0 \
       --font-engine=pango \
       --font-name="JetBrainsMono Nerd Font,$OMARCHY_KMSCON_FACE,monospace" \

@@ -7,7 +7,7 @@ if [[ $product_name =~ MacBook[89],1|MacBook1[02],1|MacBookPro13,[123]|MacBookPr
 
   # The supported haptic pads use the in-tree applespi keyboard transport.
   # Two DKMS packages providing applespi would compete for the same module.
-  if ! omarchy-hw-apple-input trackpad; then
+  if ! omarchy-hw-apple-input trackpad && [[ $product_name != "MacBookPro13,2" ]]; then
     omarchy-pkg-add macbook12-spi-driver-dkms
   fi
   file=/etc/mkinitcpio.conf.d/macbook_spi_modules.conf

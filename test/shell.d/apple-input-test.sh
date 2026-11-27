@@ -192,6 +192,18 @@ update
 [[ ! -s $work/calls ]] || fail "existing disabled speaker unit was enabled"
 pass "matching CS8409 only, offline audio, existing codec provider and disabled user tuning"
 
+echo 'MacBookPro13,2' >"$sys/class/dmi/id/product_name"
+if run omarchy-hw-apple-input speakers; then fail "15-inch codec accepted on 13-inch Mac"; fi
+echo 0x106b3600 >"$codec/subsystem_id"
+run omarchy-hw-apple-input speakers || fail "13-inch CS8409 missed"
+mkdir -p "$spi"
+if run omarchy-hw-apple-input trackpad; then fail "uncalibrated 13-inch actuator accepted"; fi
+echo 'MacBookPro14,3' >"$sys/class/dmi/id/product_name"
+if run omarchy-hw-apple-input speakers; then fail "13-inch codec accepted on 15-inch Mac"; fi
+rm -rf "$spi"
+echo 0x106b3900 >"$codec/subsystem_id"
+pass "13-inch speaker profile, board isolation and haptic calibration gate"
+
 mkdir -p "$sys/module/amdgpu/parameters" "$sys/bus/pci/drivers/thunderbolt/0000:06:00.0"
 nhi="$sys/bus/pci/drivers/thunderbolt/0000:06:00.0"
 echo 0x8086 >"$nhi/vendor"
@@ -228,6 +240,13 @@ run bash -eu "$nvme_fix"
 echo MacBook9,1 >"$model"
 run bash -eu "$nvme_fix"
 [[ $(<"$radeon/d3cold_allowed") == 1 && $(<"$nvme/d3cold_allowed") == 0 ]] || fail "NVMe quirk picked the wrong device"
+echo MacBookPro13,2 >"$model"
+echo 0x018002 >"$nvme/class"
+echo 0x2003 >"$nvme/device"
+echo 1 >"$nvme/d3cold_allowed"
+run bash -eu "$nvme_fix"
+[[ $(<"$nvme/d3cold_allowed") == 0 ]] || fail "13-inch S3X missed"
+grep -Fq 'ATTR{device}=="0x2003"' "$work/rules/80-omarchy-apple-nvme-suspend.rules" || fail "S3X rule missing"
 echo custom >"$work/rules/80-omarchy-apple-nvme-suspend.rules"
 echo 1 >"$nvme/d3cold_allowed"
 run bash -eu "$nvme_fix"

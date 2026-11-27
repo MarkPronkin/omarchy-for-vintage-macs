@@ -1,0 +1,23 @@
+#!/usr/bin/bash
+set -eu
+
+intel=/sys/bus/pci/devices/0000:00:02.0
+device=/dev/dri/by-path/pci-0000:00:02.0-card
+radeon=/dev/dri/by-path/pci-0000:01:00.0-card
+if [[ -z ${AQ_DRM_DEVICES:-} && -r "$intel/boot_vga" && $(<"$intel/boot_vga") == 1 ]]; then
+    if udevadm wait --timeout=15 "$device" "$radeon" &&
+        card=$(readlink -e -- "$device") && discrete=$(readlink -e -- "$radeon") &&
+        [[ $card =~ ^/dev/dri/card[0-9]+$ && -c $card &&
+           $discrete =~ ^/dev/dri/card[0-9]+$ && -c $discrete ]]; then
+        # Intel drives eDP; the four external DP connectors belong to the Radeon.
+        export AQ_DRM_DEVICES="$card:$discrete" DRI_PRIME=pci-0000_00_02_0
+    else
+        printf 'DRM device pair unavailable. Using Hyprland device discovery.\n' >&2
+        unset AQ_DRM_DEVICES
+    fi
+fi
+
+if [[ ${1:-} == --greeter ]]; then
+    exec /usr/bin/start-hyprland -- --config /usr/share/sddm/hyprland.lua
+fi
+exec /usr/share/sddm/scripts/wayland-session "$@"

@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # omarchy:summary=Configure the installed Intel Mac input hardware
-# omarchy:args=<trackpad-driver|trackpad|speakers|alpine-ridge|sleep|t1|touch-id>
+# omarchy:args=<trackpad-driver|trackpad|speakers|alpine-ridge|sleep|t1|t1-system|t1-user|touch-id>
 # omarchy:hidden=true
 # omarchy:requires-sudo=true
 
@@ -82,6 +82,40 @@ configure_xart_firewall() {
   done
   echo "The T1 private network interface is unavailable. Check t1bridge status after restarting." >&2
   return 1
+}
+
+install_t1_fingerprint_packages() {
+  local path owner
+  # Keep alternate biometric providers and their enrollments intact.
+  if omarchy-pkg-missing libfprint-t1bridge fprintd-t1bridge; then
+    for path in /usr/lib/libfprint-2.so.2 /usr/bin/fprintd-enroll; do
+      owner=$(pacman -Qqo "$path" 2>/dev/null || :)
+      case $owner in
+        ""|libfprint|libfprint-git|fprintd|libfprint-t1bridge|fprintd-t1bridge) ;;
+        *) echo "Touch ID needs the T1Bridge fingerprint packages. Keeping the installed provider $owner." >&2; return 1 ;;
+      esac
+    done
+    sudo pacman -S --needed --noconfirm --ask 4 -- libfprint-t1bridge fprintd-t1bridge
+  fi
+}
+
+setup_t1_renderer() {
+  if ! omarchy-done check apple-t1-renderer; then
+    join_group t1bridge
+    renderer="$config/t1bridge/renderer"
+    if [[ ! -e $renderer && ! -L $renderer ]]; then
+      mkdir -p "$config/t1bridge" "$config/omatouchbar"
+      if [[ ! -e $config/omatouchbar/config.toml && ! -L $config/omatouchbar/config.toml ]]; then
+        # Keep the regular on-screen bar on a new desktop.
+        (set -C; printf '%s\n' 'mode = "bar"' 'hide_system_bar = false' >"$config/omatouchbar/config.toml")
+      fi
+      ln -sT /usr/bin/omatouchbar "$renderer"
+    fi
+    if [[ $(systemctl --user is-enabled t1-touchbar.service || :) == "disabled" ]]; then
+      systemctl --user enable t1-touchbar.service
+    fi
+    omarchy-done mark apple-t1-renderer
+  fi
 }
 
 case ${1:-} in
@@ -184,7 +218,7 @@ case ${1:-} in
     fi
     omarchy-done mark apple-trackpad-input
     ;;
-  t1)
+  t1|t1-system)
     omarchy-hw-apple-input t1 || exit 0
     legacy_rules check
     state=/var/lib/omarchy/t1bridge
@@ -227,7 +261,9 @@ case ${1:-} in
         sudo install -Dm644 "$OMARCHY_PATH/default/hardware/apple/49-omarchy-t1.link" "$link"
       fi
       sudo systemctl enable t1-touchbar-hw.service t1-touchid-auth.socket t1bridge-fingerprint.socket
-      sudo omarchy-boot-rebuild
+      # The ISO's final boot phase builds the target initramfs after all
+      # hardware hooks finish and its bootloader is configured.
+      if [[ $1 == t1 ]]; then sudo omarchy-boot-rebuild; fi
       sudo rm -- "$state/setup-pending"
     fi
 
@@ -236,36 +272,19 @@ case ${1:-} in
       omarchy-pkg-add omarchy-t1-panel-resume
     fi
 
-    if ! omarchy-done check apple-t1-renderer; then
-      join_group t1bridge
-      renderer="$config/t1bridge/renderer"
-      if [[ ! -e $renderer && ! -L $renderer ]]; then
-        mkdir -p "$config/t1bridge" "$config/omatouchbar"
-        if [[ ! -e $config/omatouchbar/config.toml && ! -L $config/omatouchbar/config.toml ]]; then
-          # Keep the regular on-screen bar on a new desktop.
-          (set -C; printf '%s\n' 'mode = "bar"' 'hide_system_bar = false' >"$config/omatouchbar/config.toml")
-        fi
-        ln -sT /usr/bin/omatouchbar "$renderer"
-      fi
-      if [[ -d $state ]] && [[ $(systemctl --user is-enabled t1-touchbar.service || :) == "disabled" ]]; then
-        systemctl --user enable t1-touchbar.service
-      fi
-      omarchy-done mark apple-t1-renderer
+    if [[ $1 == t1-system ]]; then
+      install_t1_fingerprint_packages
+    else
+      setup_t1_renderer
     fi
+    ;;
+  t1-user)
+    omarchy-hw-apple-input t1 || exit 0
+    setup_t1_renderer
     ;;
   touch-id)
     omarchy-hw-apple-input t1 || exit 0
-    # Keep alternate biometric providers and their enrollments intact.
-    if omarchy-pkg-missing libfprint-t1bridge fprintd-t1bridge; then
-      for path in /usr/lib/libfprint-2.so.2 /usr/bin/fprintd-enroll; do
-        owner=$(pacman -Qqo "$path" 2>/dev/null || :)
-        case $owner in
-          ""|libfprint|libfprint-git|fprintd|libfprint-t1bridge|fprintd-t1bridge) ;;
-          *) echo "Touch ID needs the T1Bridge fingerprint packages. Keeping the installed provider $owner." >&2; exit 1 ;;
-        esac
-      done
-      sudo pacman -S --needed --noconfirm --ask 4 -- libfprint-t1bridge fprintd-t1bridge
-    fi
+    install_t1_fingerprint_packages
     if [[ ! -e /dev/dri/touchbar ]]; then
       echo "Restart to load T1Bridge, then run omarchy update. If the bridge stays in recovery, see Intel Macs in the manual." >&2
       exit 1

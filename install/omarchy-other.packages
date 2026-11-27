@@ -67,3 +67,11 @@ applespi-haptics-dkms
 trackpad-haptics
 macbookpro-cs8409
 snd-hda-macbookpro-dkms
+macbookpro14-sleep-dkms
+omarchy-t1-panel-resume
+t1bridge
+t1bridge-dkms
+t1bridge-omarchy
+omatouchbar
+libfprint-t1bridge
+fprintd-t1bridge

@@ -22,17 +22,27 @@
 
   rule='ACTION=="bind", SUBSYSTEM=="pci", DRIVER=="nvme", ATTR{vendor}=="0x106b", ATTR{class}=="0x010802", TEST=="d3cold_allowed", ATTR{d3cold_allowed}="0"'
   rule_file=/etc/udev/rules.d/80-omarchy-apple-nvme-suspend.rules
-  if [[ -e $rule_file || -L $rule_file ]]; then
-    [[ ! -L $rule_file ]] && grep -Fxq "$rule" "$rule_file" || exit 0
-  else
+  rules=$rule
+  if [[ $model == MacBookPro13,2 ]]; then
+    # Apple's S3X binds to nvme with a mass-storage class on this board.
+    rules+=$'\n'${rule/'ATTR{class}=="0x010802"'/'ATTR{class}=="0x018002", ATTR{device}=="0x2003"'}
+  fi
+  [[ ! -L $rule_file ]] || exit 0
+  if [[ -e $rule_file ]]; then
+    installed=$(<"$rule_file")
+    [[ $installed == "$rule" || $installed == "$rules" ]] || exit 0
+  fi
+  if [[ ${installed:-} != "$rules" ]]; then
     sudo mkdir -p /etc/udev/rules.d
-    printf '%s\n' "$rule" | sudo tee "$rule_file" >/dev/null
-    sudo udevadm control --reload
+    printf '%s\n' "$rules" | sudo tee "$rule_file" >/dev/null
+    if [[ -S /run/udev/control ]]; then sudo udevadm control --reload; fi
   fi
 
   for controller in /sys/bus/pci/drivers/nvme/????:??:??.?; do
-    if [[ -e $controller/d3cold_allowed && $(<"$controller/vendor") == 0x106b &&
-          $(<"$controller/class") == 0x010802 ]]; then
+    [[ -e $controller/d3cold_allowed && $(<"$controller/vendor") == 0x106b ]] || continue
+    class=$(<"$controller/class")
+    if [[ $class == 0x010802 || ( $model == MacBookPro13,2 && $class == 0x018002 &&
+          -r $controller/device && $(<"$controller/device") == 0x2003 ) ]]; then
       echo 0 | sudo tee "$controller/d3cold_allowed" >/dev/null
     fi
   done

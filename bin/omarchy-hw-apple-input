@@ -59,10 +59,14 @@ case ${1:-} in
     done
     ;;
   speakers)
-    [[ $model == "MacBookPro14,3" ]] || exit 1
+    case $model in
+      MacBookPro13,2) subsystem=0x106b3600 ;;
+      MacBookPro14,3) subsystem=0x106b3900 ;;
+      *) exit 1 ;;
+    esac
     for codec in "$sys"/class/sound/hwC*D*; do
       [[ -r $codec/vendor_id && -r $codec/subsystem_id &&
-        $(<"$codec/vendor_id") == "0x10138409" && $(<"$codec/subsystem_id") == "0x106b3900" ]] && exit 0
+        $(<"$codec/vendor_id") == "0x10138409" && $(<"$codec/subsystem_id") == "$subsystem" ]] && exit 0
     done
     ;;
 esac

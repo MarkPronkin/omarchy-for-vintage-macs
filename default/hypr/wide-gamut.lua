@@ -39,16 +39,17 @@ local function chosen_for(output)
 end
 
 local asahi = o.shell_succeeds(o.shell_quote(paths.omarchy_path .. "/bin/omarchy-hw-aarch64-apple"))
-local apple_panel
+local apple_panel, apple_profile
 if not asahi then
   local vendor = io.open("/sys/class/dmi/id/sys_vendor")
   if vendor then
     local name = vendor:read("*l")
     vendor:close()
     if name == "Apple Inc." then
-      local pipe = io.popen(o.shell_quote(paths.omarchy_path .. "/bin/omarchy-hw-apple-panel"))
+      local pipe = io.popen(o.shell_quote(paths.omarchy_path .. "/bin/omarchy-hw-apple-panel") .. " --with-profile")
       if pipe then
         apple_panel = pipe:read("*l")
+        apple_profile = pipe:read("*l")
         pipe:close()
       end
     end
@@ -61,10 +62,17 @@ if asahi or apple_panel then
   hl.monitor = function(rule)
     if type(rule) == "table" then
       local output = rule.output or ""
-      if rule.cm ~= nil then
-        chosen[output] = rule.cm
-      elseif asahi or (output == apple_panel and not rule.icc) then
-        rule.cm = chosen_for(output) or "edid"
+      if rule.cm ~= nil or rule.icc ~= nil then
+        chosen[output] = { cm = rule.cm, icc = rule.icc }
+      elseif asahi or output == apple_panel then
+        local preference = chosen_for(output)
+        if preference then
+          rule.cm, rule.icc = preference.cm, preference.icc
+        elseif output == apple_panel and apple_profile then
+          rule.icc = apple_profile
+        else
+          rule.cm = "edid"
+        end
       end
     end
 

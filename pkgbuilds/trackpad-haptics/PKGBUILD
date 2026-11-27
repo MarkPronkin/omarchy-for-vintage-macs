@@ -1,6 +1,6 @@
 pkgname=trackpad-haptics
 pkgver=0.1.0
-pkgrel=13
+pkgrel=14
 pkgdesc='Apple SPI click strength, desktop haptics and settings for Omarchy'
 url='https://github.com/MarkPronkin/omarchy-trackpad-haptics'
 arch=('x86_64')
@@ -10,13 +10,16 @@ makedepends=('cargo' 'qt6-base')
 options=('!lto' '!debug')
 # Source distribution of the MIT application, including desktop feedback.
 source=('trackpad-haptics-source.tar.gz' '75-trackpad-haptics.rules' 'Feedback.qml' 'media-key-holds.lua')
-sha256sums=('daf2324f17024c5963d05e70dc7cb24699fc56d96b5505e0fc8b83acedecfc79'
+sha256sums=('b23cd15238da6ce665e0267b5b3236712e5a988acddd13b280c82615efa5a95d'
             '7199bbc5eccf324cf83bf8d65ce632f627ce08aaa86a24cf101f48c8b766681a'
             '55bbec9c7e1a8e6af3ae40b96632012c10f105092c8b84fce684e4a55ab7e730'
             '4635c05d991bd64ee0a707c5595afe2181156ad6c71c5643694f99b5e959f494')
 
 prepare() {
   cd "$pkgname"
+  # The archive uses fixed timestamps. Invalidate local build products from an earlier release.
+  touch build.rs
+  find src crates integrations/qml -type f -exec touch {} +
   cargo fetch --locked
 }
 
@@ -40,5 +43,6 @@ package() {
   ln -s ../trackpad-haptics-superwhisper.service "$pkgdir/usr/lib/systemd/user/superwhisper.service.wants/"
   install -Dm644 pkgbuild/*.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 pkgbuild/*.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  install -Dm644 docs/api.md -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
 }

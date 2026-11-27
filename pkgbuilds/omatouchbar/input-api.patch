@@ -1,0 +1,1076 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 06408c9..cd50479 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1032,6 +1032,7 @@ dependencies = [
+  "log",
+  "serde",
+  "serde_json",
++ "tempfile",
+  "tiny-skia",
+  "toml",
+ ]
+diff --git a/README.md b/README.md
+index f69b53d..085da0c 100644
+--- a/README.md
++++ b/README.md
+@@ -212,13 +212,33 @@ omatouchbar restore-bar            # show the on-screen bar if omatouchbar hid i
+ 
+ Logs: `journalctl --user -u t1-touchbar.service -f`.
+ 
++### Touch input API
++
++Use `omatouchbar ctl controls` to get the strip dimensions and current touch targets as JSON. Each target has an opaque ID, its visible label, its gesture kind, a point `x,y` inside it, and pixel bounds in the order left, top, right, bottom. Query again after changing pages, scrolling or holding Fn.
++
++```sh
++omatouchbar ctl controls
++omatouchbar ctl tap 120 30
++omatouchbar ctl hold 120 30 750
++omatouchbar ctl drag 800 30 350 30 400
++```
++
++Coordinates are pixels from the top left. The last argument to `hold` and `drag` is the duration in milliseconds (1–60000). These commands use the physical input handler, including its wake behavior, scrolling, key repeat, slider limits and haptic feedback.
++
++For multi-touch, Fn, and text entry, use `omatouchbar ctl input` or connect directly to the renderer's Unix stream at `$XDG_RUNTIME_DIR/omatouchbar.sock`. On the socket, send `input\n` and wait for `ok`. Send one JSON frame per line and read one reply per frame. The renderer advertises `inputProtocol: 1` in `status`. Each frame supplies the complete current state. Up to ten contacts may be held at once, each with a distinct ID from 0 to 255. Keep the ID while moving a finger and omit it to release. An empty object releases all fingers and Fn.
++
++```sh
++printf '%s\n' '{"fn":true}' '{"fn":true,"contacts":[[0,250,30]]}' '{}' | omatouchbar ctl input
++```
++
++While a Touch Bar text prompt is active, a frame can also include `"key":{"text":"Copenhagen"}`, `"key":{"paste":"text"}`, `"key":{"select":1}`, or a key name such as `"key":"enter"`, `"backspace"`, `"clear"` or `"escape"`. A socket client finishes with the line `end`. The CLI does this at EOF. Explicitly release with `{}` to complete a tap or drag. Disconnecting, leaving a session idle for 30 seconds, or touching the physical strip cancels outstanding scripted contacts. A second input session receives a busy error. Other control commands remain available during a hold.
++
+ ### Trackpad Haptics
+ 
+-Install the separate **Trackpad Haptics** project and open **Setup → Trackpad
+-Haptics** to enable Touch Bar feedback. The renderer sends gesture events to
+-its optional user service. The app owns the Apple SPI driver, pulse patterns
+-and saved preferences. Omatouchbar also runs independently when the player
+-is absent.
++Turn **Touch Bar haptics** on or off under **Setup → Touch Bar → Motion**.
++The switch is on by default and applies live. Feedback requires the separate
++**Trackpad Haptics** service, which plays Touch Bar gestures through the
++trackpad.
+ 
+ In bar mode, hold the volume or brightness button for a firm click as it
+ expands into a slider. Sliding sideways on the button also opens it. Drag
+@@ -244,9 +264,10 @@ These cues follow T1Bridge's reported stages. The idle sensor and a prompt
+ waiting for your finger stay quiet. To feel the sequence on the Touch Bar,
+ run `omatouchbar ctl touchid unlock` or `omatouchbar ctl touchid enroll`.
+ 
+-The advanced controls `omatouchbar ctl haptics medium|zoned|on|off` use the
+-same saved preference as the app. Medium gives each button the same click.
+-Zoned varies the strength across the strip. On selects the original firm click.
++Scripts can persist the same switch with `omatouchbar ctl haptics on` or `off`.
++The renderer sends `v1 gesture` requests to the trackpad player. Install the
++renderer and a player whose `trackpad-haptics capabilities` lists the Touch Bar
++gestures. Older players used the `medium` and `zoned` mode names.
+ 
+ ## Settings
+ 
+diff --git a/crates/core/Cargo.toml b/crates/core/Cargo.toml
+index aab1c4f..209cd66 100644
+--- a/crates/core/Cargo.toml
++++ b/crates/core/Cargo.toml
+@@ -13,6 +13,7 @@ chrono-tz = "0.10.4"
+ log = "0.4.35"
+ serde = { version = "1.0.229", features = ["derive"] }
+ serde_json = { version = "1.0.154", features = ["preserve_order"] }
++tempfile = "3"
+ tiny-skia = "0.12.0"
+ toml = "1.2.3"
+ 
+diff --git a/crates/core/src/config.rs b/crates/core/src/config.rs
+index ecb0333..e107c8e 100644
+--- a/crates/core/src/config.rs
++++ b/crates/core/src/config.rs
+@@ -3,7 +3,10 @@
+ //! The settings app writes this file; the renderer watches it and applies
+ //! changes live. Every field has a default, so a partial file is valid.
+ 
+-use std::{io, path::PathBuf};
++use std::{
++    io::{self, Write},
++    path::PathBuf,
++};
+ 
+ use serde::{Deserialize, Serialize};
+ 
+@@ -291,12 +294,12 @@ impl Config {
+     /// Atomically writes the config file.
+     pub fn save(&self) -> io::Result<()> {
+         let path = Self::path();
+-        if let Some(dir) = path.parent() {
+-            std::fs::create_dir_all(dir)?;
+-        }
+-        let temporary = path.with_extension("toml.tmp");
+-        std::fs::write(&temporary, self.to_toml())?;
+-        std::fs::rename(&temporary, &path)
++        let dir = path.parent().expect("config file has a parent directory");
++        std::fs::create_dir_all(dir)?;
++        let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
++        temporary.write_all(self.to_toml().as_bytes())?;
++        temporary.persist(path)?;
++        Ok(())
+     }
+ 
+     pub fn sanitize(&mut self) {
+diff --git a/crates/core/src/scene.rs b/crates/core/src/scene.rs
+index 7df2c10..a91e417 100644
+--- a/crates/core/src/scene.rs
++++ b/crates/core/src/scene.rs
+@@ -35,7 +35,8 @@ use crate::{
+ };
+ 
+ /// Keyboard events delivered to the Touch Bar while a text prompt is active.
+-#[derive(Clone, Debug, PartialEq, Eq)]
++#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
++#[serde(rename_all = "lowercase")]
+ pub enum KeyInput {
+     Text(String),
+     Backspace,
+@@ -1595,6 +1596,30 @@ impl Scene {
+ 
+     // ---------------------------------------------------------------- touch
+ 
++    /// Cancel a lost input source without firing release actions on its behalf.
++    pub fn cancel_input(&mut self, now: Instant) {
++        self.now = now;
++        if self
++            .touches
++            .values()
++            .any(|touch| touch.kind == Some(HitKind::WorldDrag))
++        {
++            self.world_input(WorldInput::CancelDrag);
++        }
++        for (_, touch) in self.touches.drain() {
++            if let Some(key) = touch.key {
++                self.animator.press(key, false, None, false);
++            }
++        }
++        self.scroll.dragging = false;
++        self.finish_quick_slider();
++        for (_, release) in self.overrides.values_mut() {
++            release.get_or_insert(now + SLIDER_HOLD);
++        }
++        self.input(false, &[], now);
++        self.dirty = true;
++    }
++
+     /// Feeds one input frame: every contact currently touching, in display
+     /// coordinates. Returns true when a new contact presses a button.
+     pub fn input(&mut self, fn_pressed: bool, contacts: &[(u8, f32, f32)], now: Instant) -> bool {
+@@ -1662,6 +1687,64 @@ impl Scene {
+             .hit_test_visible(x, y, pad, |a| self.touch_rect(a, x))
+     }
+ 
++    /// Visible input targets, in the same pixel coordinates as a hardware frame.
++    pub fn controls(&self) -> serde_json::Value {
++        use crate::node::Part;
++        let controls: Vec<_> = self
++            .animator
++            .items
++            .iter()
++            .filter_map(|item| {
++                let kind = item.node.hit.as_ref()?.kind;
++                let bounds = item.rect().offset(-self.group_offset(item.node.group));
++                let mut left = bounds.x.max(0.0);
++                let mut right = bounds.right().min(self.width);
++                if item.node.group == Some(0)
++                    && let Some(row) = self.scroll.clip()
++                {
++                    left = left.max(row.x0);
++                    right = right.min(row.x1);
++                }
++                let top = bounds.y.max(0.0);
++                let bottom = (bounds.y + bounds.h).min(self.height);
++                if right <= left || bottom <= top {
++                    return None;
++                }
++                let x = ((left + right) * 0.5).floor();
++                let y = ((top + bottom) * 0.5).floor();
++                if self.hit_test(x, y, 0.0) != Some(item.node.key) {
++                    return None;
++                }
++                let label = item
++                    .node
++                    .parts
++                    .iter()
++                    .filter_map(|part| match part {
++                        Part::Text { text, .. } | Part::SplitText { text, .. } => {
++                            Some(text.as_str())
++                        }
++                        _ => None,
++                    })
++                    .collect::<Vec<_>>()
++                    .join(" ");
++                let kind = match kind {
++                    HitKind::WorldDrag => "drag",
++                    HitKind::Tap => "tap",
++                    HitKind::TapSlide(_) => "tap-slide",
++                    HitKind::Down => "press",
++                    HitKind::Repeat => "repeat",
++                    HitKind::Slider => "slider",
++                    HitKind::Scrub(_) => "scrub",
++                };
++                Some(
++                    serde_json::json!({"id": format!("{:016x}", item.node.key.0), "label": label,
++                "kind": kind, "x": x as u32, "y": y as u32, "bounds": [left, top, right, bottom]}),
++                )
++            })
++            .collect();
++        serde_json::json!({"width": self.width as u32, "height": self.height as u32, "controls": controls})
++    }
++
+     fn touch_rect(&self, a: &Animated, x: f32) -> Option<Rect> {
+         let rect = a.rect().offset(-self.group_offset(a.node.group));
+         if a.node.group == Some(0)
+diff --git a/crates/core/src/world_clock.js b/crates/core/src/world_clock.js
+index b73ca74..975ad2f 100644
+--- a/crates/core/src/world_clock.js
++++ b/crates/core/src/world_clock.js
+@@ -932,6 +932,10 @@ async function dispatch(req) {
+         await actions.get(req.value)?.();
+         fetchProfiles();
+         break;
++      case 'cancelDrag':
++        clearTimeout(scrubReset);
++        shift = 0;
++        break;
+       case 'drag':
+         drag(req.value);
+         break;
+diff --git a/crates/core/src/world_clock.rs b/crates/core/src/world_clock.rs
+index a29bdae..1b886c6 100644
+--- a/crates/core/src/world_clock.rs
++++ b/crates/core/src/world_clock.rs
+@@ -29,6 +29,7 @@ pub enum Input {
+     Clear,
+     Enter,
+     Select(i8),
++    CancelDrag,
+     Drag {
+         id: String,
+         fraction: f32,
+diff --git a/crates/daemon/src/bus.rs b/crates/daemon/src/bus.rs
+index 91e1f38..2ccd87d 100644
+--- a/crates/daemon/src/bus.rs
++++ b/crates/daemon/src/bus.rs
+@@ -35,8 +35,10 @@ pub enum Event {
+         entries: Vec<omatouchbar_core::state::TrayMenuEntry>,
+     },
+     Control(Command, mpsc::Sender<String>),
+-    Status(mpsc::Sender<String>),
+-    Haptics(crate::haptics::Haptics, mpsc::Sender<String>),
++    Controls(mpsc::Sender<String>),
++    Input(u64, crate::input::Request, mpsc::Sender<String>),
++    Status(bool, mpsc::Sender<String>),
++    Haptics(bool, mpsc::Sender<String>),
+     /// Save the current frame as a PNG (debugging and the settings app).
+     Snapshot(String, mpsc::Sender<String>),
+     Reload,
+diff --git a/crates/daemon/src/control.rs b/crates/daemon/src/control.rs
+index a10c4cf..64a29f8 100644
+--- a/crates/daemon/src/control.rs
++++ b/crates/daemon/src/control.rs
+@@ -16,7 +16,6 @@ use omatouchbar_core::{
+ };
+ 
+ use crate::bus::{Bus, Event};
+-use crate::haptics::Haptics;
+ 
+ pub fn parse(words: &[&str]) -> Result<Option<Command>, String> {
+     Ok(Some(match words {
+@@ -49,33 +48,46 @@ pub fn parse(words: &[&str]) -> Result<Option<Command>, String> {
+             "function" | "fn" => Mode::Function,
+             other => return Err(format!("unknown mode '{other}'")),
+         }),
+-        ["status"] | ["reload"] | ["snapshot", _] | ["debug", "on" | "off"] => return Ok(None),
++        ["status"] | ["controls"] | ["reload"] | ["snapshot", _] | ["debug", "on" | "off"] => {
++            return Ok(None);
++        }
+         ["screensaver"] | ["screensaver", _] => return Ok(None),
+-        ["haptics", mode] if Haptics::from_command(mode).is_some() => return Ok(None),
++        ["haptics", "on" | "off"] => return Ok(None),
+         _ => return Err(format!("unknown command '{}'", words.join(" "))),
+     }))
+ }
+ 
+ fn handle(stream: UnixStream, bus: &Bus) {
+     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+-    let mut reader = BufReader::new(&stream);
++    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
++    let mut reader = BufReader::new(stream);
+     let mut line = String::new();
+     if reader.read_line(&mut line).is_err() {
+         return;
+     }
+     let words: Vec<&str> = line.split_whitespace().collect();
++    if words == ["input"] {
++        let bus = bus.clone();
++        thread::Builder::new()
++            .name("control-input".into())
++            .spawn(move || crate::input::serve(reader, bus))
++            .ok();
++        return;
++    }
+     let (tx, rx) = mpsc::channel();
+     let reply = match words.as_slice() {
+-        ["haptics", state] => match Haptics::from_command(state) {
+-            Some(mode) => {
+-                bus.send(Event::Haptics(mode, tx));
+-                rx.recv_timeout(Duration::from_secs(2))
+-                    .unwrap_or_else(|_| "error: renderer busy".into())
+-            }
+-            None => "error: use haptics medium, zoned, on, or off".into(),
+-        },
+-        ["status"] => {
+-            bus.send(Event::Status(tx));
++        ["haptics", state @ ("on" | "off")] => {
++            bus.send(Event::Haptics(*state == "on", tx));
++            rx.recv_timeout(Duration::from_secs(2))
++                .unwrap_or_else(|_| "error: renderer busy".into())
++        }
++        ["haptics", _] => "error: use haptics on or off".into(),
++        [command @ ("status" | "controls")] => {
++            bus.send(if *command == "status" {
++                Event::Status(crate::haptics::available(), tx)
++            } else {
++                Event::Controls(tx)
++            });
+             rx.recv_timeout(Duration::from_secs(2))
+                 .unwrap_or_else(|_| "error: renderer busy".into())
+         }
+@@ -104,14 +116,13 @@ fn handle(stream: UnixStream, bus: &Bus) {
+             Ok(Some(command)) => {
+                 bus.send(Event::Control(command, tx));
+                 rx.recv_timeout(Duration::from_secs(2))
+-                    .unwrap_or_else(|_| "ok".into())
++                    .unwrap_or_else(|_| "error: renderer busy".into())
+             }
+             Ok(None) => "ok".into(),
+             Err(e) => format!("error: {e}"),
+         },
+     };
+-    let mut stream = stream;
+-    let _ = writeln!(stream, "{reply}");
++    let _ = writeln!(reader.get_mut(), "{reply}");
+ }
+ 
+ pub fn serve(bus: Bus) {
+@@ -150,6 +161,25 @@ pub fn client(args: &[String]) -> i32 {
+         return 2;
+     }
+     let words: Vec<&str> = args.iter().map(String::as_str).collect();
++    match crate::input::Gesture::parse(&words) {
++        Ok(Some(gesture)) => {
++            return match gesture.run() {
++                Ok(()) => {
++                    println!("ok");
++                    0
++                }
++                Err(e) => {
++                    eprintln!("omatouchbar: {e}");
++                    1
++                }
++            };
++        }
++        Err(e) => {
++            eprintln!("omatouchbar: {e}");
++            return 2;
++        }
++        Ok(None) => {}
++    }
+     if let Err(e) = parse(&words) {
+         eprintln!("omatouchbar: {e}");
+         return 2;
+@@ -168,7 +198,10 @@ pub fn client(args: &[String]) -> i32 {
+         return 1;
+     }
+     let mut reply = String::new();
+-    let _ = BufReader::new(&stream).read_line(&mut reply);
++    if BufReader::new(&stream).read_line(&mut reply).unwrap_or(0) == 0 {
++        eprintln!("omatouchbar: no renderer reply");
++        return 1;
++    }
+     let reply = reply.trim();
+     println!("{reply}");
+     if reply.starts_with("error") { 1 } else { 0 }
+diff --git a/crates/daemon/src/haptics.rs b/crates/daemon/src/haptics.rs
+index eeada62..e880861 100644
+--- a/crates/daemon/src/haptics.rs
++++ b/crates/daemon/src/haptics.rs
+@@ -1,13 +1,6 @@
+ //! Optional Trackpad Haptics integration. The renderer reports UI events;
+ //! the separate player owns the actuator and pulse patterns.
+-use std::{
+-    io,
+-    os::linux::net::SocketAddrExt,
+-    os::unix::net::{SocketAddr, UnixDatagram},
+-    path::PathBuf,
+-    sync::atomic::{AtomicU32, Ordering},
+-    time::Duration,
+-};
++use std::{io, os::unix::net::UnixDatagram, path::PathBuf, time::Duration};
+ 
+ use omatouchbar_core::{
+     paths,
+@@ -15,33 +8,29 @@ use omatouchbar_core::{
+     state::{TouchId, TouchIdStage},
+ };
+ 
+-#[derive(Clone, Copy, PartialEq, Eq)]
+-pub enum Haptics {
+-    Off,
+-    Uniform,
+-    Medium,
+-    Zoned,
++fn socket_path() -> PathBuf {
++    paths::runtime_dir().join("trackpad-haptics.sock")
+ }
+ 
+-impl Haptics {
+-    pub fn from_command(word: &str) -> Option<Self> {
+-        match word {
+-            "off" => Some(Self::Off),
+-            "on" => Some(Self::Uniform),
+-            "medium" => Some(Self::Medium),
+-            "zoned" => Some(Self::Zoned),
+-            _ => None,
+-        }
+-    }
+-
+-    pub fn command(self) -> &'static str {
+-        match self {
+-            Self::Off => "off",
+-            Self::Uniform => "on",
+-            Self::Medium => "medium",
+-            Self::Zoned => "zoned",
+-        }
++/// Runs on the control socket thread so querying an optional player cannot delay a gesture.
++pub fn available() -> bool {
++    fn capabilities() -> io::Result<serde_json::Value> {
++        let socket = UnixDatagram::bind("")?;
++        socket.set_write_timeout(Some(Duration::from_millis(100)))?;
++        socket.set_read_timeout(Some(Duration::from_millis(300)))?;
++        socket.connect(socket_path())?;
++        socket.send(b"v1 capabilities")?;
++        let mut buf = [0; 4096];
++        let count = socket.recv(&mut buf)?;
++        Ok(serde_json::from_slice(&buf[..count])?)
+     }
++    capabilities().is_ok_and(|r| {
++        r["version"] == 1
++            && r["result"]["playback"] == true
++            && r["result"]["gestures"]
++                .as_array()
++                .is_some_and(|g| g.iter().any(|name| name == "press-center"))
++    })
+ }
+ 
+ #[derive(Default)]
+@@ -92,7 +81,7 @@ impl Player {
+             })
+             .ok();
+         Self {
+-            path: paths::runtime_dir().join("trackpad-haptics.sock"),
++            path: socket_path(),
+             events,
+             enabled,
+             fingerprint: Fingerprint::default(),
+@@ -108,44 +97,7 @@ impl Player {
+             && let Some(socket) = &self.events
+         {
+             // A missing or busy optional player must never stall touch input.
+-            let _ = socket.send_to(name.as_bytes(), &self.path);
+-        }
+-    }
+-
+-    fn request(&self, message: &str) -> io::Result<String> {
+-        static NEXT: AtomicU32 = AtomicU32::new(0);
+-        let name = format!(
+-            "omatouchbar-haptics-{}-{}",
+-            std::process::id(),
+-            NEXT.fetch_add(1, Ordering::Relaxed)
+-        );
+-        let addr = SocketAddr::from_abstract_name(name.as_bytes())?;
+-        let client = UnixDatagram::bind_addr(&addr)?;
+-        client.set_read_timeout(Some(Duration::from_millis(500)))?;
+-        client.set_write_timeout(Some(Duration::from_millis(100)))?;
+-        client.connect(&self.path)?;
+-        client.send(message.as_bytes())?;
+-        let mut buf = [0; 512];
+-        let n = client.recv(&mut buf)?;
+-        Ok(String::from_utf8_lossy(&buf[..n]).into_owned())
+-    }
+-
+-    pub fn mode(&self) -> Haptics {
+-        if !self.enabled {
+-            return Haptics::Off;
+-        }
+-        self.request("get-mode")
+-            .ok()
+-            .and_then(|s| Haptics::from_command(&s))
+-            .unwrap_or(Haptics::Off)
+-    }
+-
+-    pub fn set_mode(&self, mode: Haptics) -> io::Result<()> {
+-        let reply = self.request(&format!("mode {}", mode.command()))?;
+-        if reply == "ok" {
+-            Ok(())
+-        } else {
+-            Err(io::Error::other(reply))
++            let _ = socket.send_to(format!("v1 gesture {name}").as_bytes(), &self.path);
+         }
+     }
+ 
+diff --git a/crates/daemon/src/input.rs b/crates/daemon/src/input.rs
+new file mode 100644
+index 0000000..4762f30
+--- /dev/null
++++ b/crates/daemon/src/input.rs
+@@ -0,0 +1,353 @@
++//! Scripted contacts share the physical strip's hit testing and gesture timers.
++use std::{
++    io::{self, BufRead, BufReader, Read, Write},
++    os::unix::net::UnixStream,
++    sync::{
++        atomic::{AtomicU64, Ordering},
++        mpsc,
++    },
++    thread,
++    time::{Duration, Instant},
++};
++
++use omatouchbar_core::{KeyInput, Scene, paths};
++use serde::Deserialize;
++use serde_json::json;
++
++use crate::{
++    bus::{Bus, Event},
++    haptics::Player,
++};
++
++#[derive(Default, Deserialize)]
++#[serde(default, deny_unknown_fields)]
++pub struct Frame {
++    contacts: Vec<(u8, f32, f32)>,
++    #[serde(rename = "fn")]
++    function: bool,
++    key: Option<KeyInput>,
++}
++
++pub enum Request {
++    Begin,
++    Frame(Frame),
++    End,
++}
++
++#[derive(Default)]
++pub struct Input {
++    session: Option<u64>,
++    physical_active: bool,
++}
++
++impl Input {
++    pub fn physical(
++        &mut self,
++        scene: &mut Scene,
++        player: &Player,
++        function: bool,
++        contacts: &[(u8, f32, f32)],
++        now: Instant,
++    ) {
++        self.physical_active = function || !contacts.is_empty();
++        if self.session.is_some() {
++            if !self.physical_active {
++                return;
++            }
++            self.session = None;
++            scene.cancel_input(now);
++        }
++        Self::apply(scene, Some(player), function, contacts, now);
++    }
++
++    pub fn disconnected(&mut self, scene: &mut Scene, now: Instant) {
++        if self.physical_active {
++            self.physical_active = false;
++            scene.cancel_input(now);
++        }
++    }
++
++    fn apply(
++        scene: &mut Scene,
++        player: Option<&Player>,
++        function: bool,
++        contacts: &[(u8, f32, f32)],
++        now: Instant,
++    ) {
++        if let Some(position) = scene.input_press_position(function, contacts, now)
++            && let Some(player) = player
++        {
++            player.press(position);
++        }
++    }
++
++    pub fn request(
++        &mut self,
++        session: u64,
++        request: Request,
++        scene: &mut Scene,
++        player: Option<&Player>,
++        size: (u32, u32),
++    ) -> Result<(), &'static str> {
++        let now = Instant::now();
++        match request {
++            Request::Begin => {
++                if self.physical_active || self.session.is_some() {
++                    return Err("Touch Bar input is busy");
++                }
++                self.session = Some(session);
++            }
++            Request::End => {
++                if self.session == Some(session) {
++                    self.session = None;
++                    scene.cancel_input(now);
++                }
++            }
++            Request::Frame(frame) => {
++                if self.session != Some(session) {
++                    return Err("input session interrupted");
++                }
++                let mut ids = [false; 256];
++                if frame.contacts.len() > t1hw::wire::MAX_CONTACTS
++                    || frame.contacts.iter().any(|&(id, x, y)| {
++                        std::mem::replace(&mut ids[id as usize], true)
++                            || !(0.0..size.0 as f32).contains(&x)
++                            || !(0.0..size.1 as f32).contains(&y)
++                    })
++                {
++                    return Err("invalid contact ID, count or coordinates");
++                }
++                if frame.key.is_some() && !scene.wants_keyboard() {
++                    return Err("no active text prompt");
++                }
++                Self::apply(scene, player, frame.function, &frame.contacts, now);
++                if let Some(key) = frame.key {
++                    scene.key_input(key, now);
++                }
++            }
++        }
++        Ok(())
++    }
++}
++
++fn ask(bus: &Bus, id: u64, request: Request) -> String {
++    let (tx, rx) = mpsc::channel();
++    bus.send(Event::Input(id, request, tx));
++    rx.recv_timeout(Duration::from_secs(2))
++        .unwrap_or_else(|_| "error: renderer busy".into())
++}
++
++/// A session owns its contacts until an explicit release, a disconnect, or physical input.
++pub fn serve(mut stream: BufReader<UnixStream>, bus: Bus) {
++    static NEXT: AtomicU64 = AtomicU64::new(1);
++    let id = NEXT.fetch_add(1, Ordering::Relaxed);
++    let _ = stream
++        .get_ref()
++        .set_read_timeout(Some(Duration::from_secs(30)));
++    let mut response = ask(&bus, id, Request::Begin);
++    while writeln!(stream.get_mut(), "{response}").is_ok() && response == "ok" {
++        let mut line = String::new();
++        // Bound both memory and the time an abandoned contact can repeat.
++        if (&mut stream).take(8193).read_line(&mut line).is_err() || !line.ends_with('\n') {
++            break;
++        }
++        if line.trim_end() == "end" {
++            let _ = writeln!(stream.get_mut(), "{}", ask(&bus, id, Request::End));
++            return;
++        }
++        response = match serde_json::from_str(&line) {
++            Ok(frame) => ask(&bus, id, Request::Frame(frame)),
++            Err(_) => "error: invalid input frame".into(),
++        };
++    }
++    ask(&bus, id, Request::End);
++}
++
++fn exchange(stream: &mut BufReader<UnixStream>, message: &str) -> io::Result<()> {
++    writeln!(stream.get_mut(), "{message}")?;
++    let mut reply = String::new();
++    stream.read_line(&mut reply)?;
++    match reply.trim_end() {
++        "ok" => Ok(()),
++        "" => Err(io::Error::other("renderer disconnected")),
++        error => Err(io::Error::other(error)),
++    }
++}
++
++#[derive(Debug)]
++pub enum Gesture {
++    Stream,
++    Stroke {
++        start: [u32; 2],
++        end: [u32; 2],
++        duration: Duration,
++    },
++}
++
++impl Gesture {
++    pub fn parse(words: &[&str]) -> Result<Option<Self>, &'static str> {
++        fn point(x: &str, y: &str) -> Result<[u32; 2], &'static str> {
++            Ok([
++                x.parse().map_err(|_| "invalid x coordinate")?,
++                y.parse().map_err(|_| "invalid y coordinate")?,
++            ])
++        }
++        fn duration(ms: &str) -> Result<Duration, &'static str> {
++            ms.parse::<u64>()
++                .ok()
++                .filter(|n| (1..=60000).contains(n))
++                .map(Duration::from_millis)
++                .ok_or("duration must be 1–60000 ms")
++        }
++        let (start, end, duration) = match words {
++            ["input"] => return Ok(Some(Self::Stream)),
++            ["tap", x, y] => {
++                let p = point(x, y)?;
++                (p, p, Duration::ZERO)
++            }
++            ["hold", x, y, ms] => {
++                let p = point(x, y)?;
++                (p, p, duration(ms)?)
++            }
++            ["drag", x, y, end_x, end_y, ms] => (point(x, y)?, point(end_x, end_y)?, duration(ms)?),
++            _ => return Ok(None),
++        };
++        Ok(Some(Self::Stroke {
++            start,
++            end,
++            duration,
++        }))
++    }
++
++    pub fn run(self) -> io::Result<()> {
++        let socket = UnixStream::connect(paths::control_socket())?;
++        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
++        socket.set_write_timeout(Some(Duration::from_secs(3)))?;
++        let mut stream = BufReader::new(socket);
++        exchange(&mut stream, "input")?;
++        match self {
++            Self::Stream => {
++                for line in io::stdin().lock().lines() {
++                    let line = line?;
++                    if line.trim_end() == "end" {
++                        break;
++                    }
++                    exchange(&mut stream, &line)?;
++                    println!("ok");
++                }
++            }
++            Self::Stroke {
++                start,
++                end,
++                duration,
++            } => {
++                let frame = |x: f64, y: f64| json!({"contacts": [[0, x, y]]}).to_string();
++                exchange(&mut stream, &frame(start[0].into(), start[1].into()))?;
++                if !duration.is_zero() {
++                    let since = Instant::now();
++                    let interval = if start == end {
++                        Duration::from_secs(10)
++                    } else {
++                        Duration::from_millis(16)
++                    };
++                    loop {
++                        thread::sleep(interval.min(duration.saturating_sub(since.elapsed())));
++                        let elapsed = since.elapsed();
++                        if elapsed >= duration {
++                            exchange(&mut stream, &frame(end[0].into(), end[1].into()))?;
++                            break;
++                        }
++                        let fraction = elapsed.as_secs_f64() / duration.as_secs_f64();
++                        let position = |axis: usize| {
++                            start[axis] as f64 + (end[axis] as f64 - start[axis] as f64) * fraction
++                        };
++                        exchange(&mut stream, &frame(position(0), position(1)))?;
++                    }
++                }
++                exchange(&mut stream, "{}")?;
++            }
++        }
++        exchange(&mut stream, "end")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use omatouchbar_core::{
++        Config, DesktopState, Fonts, Palette, T1_HEIGHT, T1_WIDTH,
++        config::Mode,
++        menu::MenuTree,
++        node::Key,
++        scene::{Page, Panel},
++    };
++
++    #[test]
++    fn scripted_contacts_release_only_on_explicit_up_and_yield_to_hardware() {
++        let size = (T1_WIDTH, T1_HEIGHT);
++        let mut config = Config {
++            mode: Mode::Bar,
++            ..Default::default()
++        };
++        config.motion.enabled = false;
++        let mut scene = Scene::new(
++            size.0,
++            size.1,
++            config,
++            Palette::fallback(),
++            Fonts::from_files(None, None, None, None, None),
++            MenuTree::default(),
++            None,
++        );
++        scene.set_state(DesktopState::sample());
++        scene.update(Instant::now(), chrono::Utc::now());
++        let rect = scene.node_rect(Key::new("w/audio")).unwrap();
++        let down = || {
++            Request::Frame(Frame {
++                contacts: vec![(0, rect.cx(), rect.cy())],
++                ..Frame::default()
++            })
++        };
++        let mut input = Input::default();
++        let player = Player::new(false);
++        input
++            .request(1, Request::Begin, &mut scene, None, size)
++            .unwrap();
++        input.request(1, down(), &mut scene, None, size).unwrap();
++        assert!(
++            input
++                .request(2, Request::Begin, &mut scene, None, size)
++                .is_err()
++        );
++        input.physical(&mut scene, &player, false, &[], Instant::now());
++        assert_eq!(input.session, Some(1));
++        // Losing the client in mid-tap must not activate the Sound panel.
++        input
++            .request(1, Request::End, &mut scene, None, size)
++            .unwrap();
++        assert_eq!(scene.page(), &Page::Bar);
++
++        input
++            .request(2, Request::Begin, &mut scene, None, size)
++            .unwrap();
++        input.request(2, down(), &mut scene, None, size).unwrap();
++        input.physical(
++            &mut scene,
++            &player,
++            false,
++            &[(0, rect.cx(), rect.cy())],
++            Instant::now(),
++        );
++        assert!(
++            input
++                .request(2, Request::Frame(Frame::default()), &mut scene, None, size)
++                .is_err()
++        );
++        input
++            .request(2, Request::End, &mut scene, None, size)
++            .unwrap();
++        assert_eq!(scene.page(), &Page::Bar);
++        input.physical(&mut scene, &player, false, &[], Instant::now());
++        assert_eq!(scene.page(), &Page::Panel(Panel::Audio));
++    }
++}
+diff --git a/crates/daemon/src/main.rs b/crates/daemon/src/main.rs
+index 225b624..24947ab 100644
+--- a/crates/daemon/src/main.rs
++++ b/crates/daemon/src/main.rs
+@@ -8,6 +8,7 @@ mod control;
+ mod exec;
+ mod haptics;
+ mod hw;
++mod input;
+ mod kbd;
+ mod logger;
+ mod providers;
+@@ -32,12 +33,15 @@ Usage:
+                                speedtest   launch the Touch Bar network speed test
+                                touchid [unlock|enroll]  play a demo of the Touch ID animation
+                                screensaver [effect|off]  play Omarchy's screensaver on the Touch Bar
++                               controls    list current touch targets and pixel coordinates
++                               tap X Y | hold X Y MS | drag X1 Y1 X2 Y2 MS
++                               input       read JSON contact frames from stdin
+                                home        return to the bar
+                                mode <keyboard|bar|controls|function>
+                                reload      reload config, theme, layout and menu
+                                snapshot <file.png>  save the current frame
+                                debug <on|off>      verbose logging to the journal
+-                               haptics <medium|zoned|on|off>    medium, position-based, original, or off
++                               haptics <on|off>    enable or disable Touch Bar feedback
+   omatouchbar restore-bar    Show the on-screen Omarchy bar if omatouchbar hid it
+ 
+ Settings live in ~/.config/omatouchbar/config.toml (edit with omatouchbar-settings).
+diff --git a/crates/daemon/src/run.rs b/crates/daemon/src/run.rs
+index f37dab1..8f95579 100644
+--- a/crates/daemon/src/run.rs
++++ b/crates/daemon/src/run.rs
+@@ -3,7 +3,7 @@
+ use std::{
+     io::Read,
+     os::{fd::AsFd, unix::net::UnixStream},
+-    sync::mpsc::Receiver,
++    sync::mpsc::{Receiver, Sender},
+     time::{Duration, Instant},
+ };
+ 
+@@ -21,7 +21,6 @@ use crate::{
+     bus::{Bus, Event, Watched},
+     control,
+     exec::Exec,
+-    haptics::Haptics,
+     hw::Hw,
+     providers::{self, system},
+     screensaver::SaverEvent,
+@@ -43,7 +42,7 @@ fn apply_config(scene: &mut Scene, exec: &mut Exec, config: Config) {
+     scene.set_config(config);
+ }
+ 
+-fn status(scene: &Scene, hw: &Hw, exec: &Exec) -> String {
++fn status(scene: &Scene, hw: &Hw, exec: &Exec, playback: bool) -> String {
+     let (w, h) = hw.size().unwrap_or((0, 0));
+     let page = match scene.page() {
+         Page::Bar => "bar".to_string(),
+@@ -55,7 +54,7 @@ fn status(scene: &Scene, hw: &Hw, exec: &Exec) -> String {
+         Page::Panel(Panel::Brightness) => "panel:brightness".into(),
+         Page::Panel(p) => format!("panel:{}", p.title().to_lowercase()),
+     };
+-    let haptics = exec.haptics.mode();
++    let haptics = playback && scene.config().haptics;
+     serde_json::json!({
+         "running": true,
+         "pid": std::process::id(),
+@@ -69,9 +68,10 @@ fn status(scene: &Scene, hw: &Hw, exec: &Exec) -> String {
+         "mode": format!("{:?}", scene.config().mode).to_lowercase(),
+         "page": page,
+         "systemBarHidden": sysbar::is_hidden(),
++        "inputProtocol": 1,
+         "hapticsProtocol": 1,
+-        "haptics": haptics != Haptics::Off,
+-        "hapticMode": haptics.command(),
++        "haptics": haptics,
++        "hapticMode": if haptics { "on" } else { "off" },
+         "brightness": scene.brightness(),
+         "screensaver": scene.screensaver_active().then(|| exec.screensaver.effect()).flatten(),
+     })
+@@ -147,6 +147,8 @@ pub fn run() -> i32 {
+ 
+     let mut events = Vec::new();
+     let mut last_frame = Instant::now() - Duration::from_secs(1);
++    let mut input = crate::input::Input::default();
++    let mut replies = Vec::new();
+     let mut need_frame = true;
+     let mut contacts: Vec<(u8, f32, f32)> = Vec::new();
+     let mut starved_since: Option<Instant> = None;
+@@ -209,6 +211,8 @@ pub fn run() -> i32 {
+                 &canvas,
+                 &mut exec,
+                 &mut theme_sync,
++                &mut input,
++                &mut replies,
+             );
+         }
+         let t_events = woke.elapsed();
+@@ -237,13 +241,13 @@ pub fn run() -> i32 {
+                         .collect::<Vec<_>>(),
+                     slept.as_millis()
+                 );
+-                if let Some(position) = scene.input_press_position(frame.fn_pressed, &contacts, now)
+-                {
+-                    exec.haptics.press(position);
+-                }
++                input.physical(&mut scene, &exec.haptics, frame.fn_pressed, &contacts, now);
+                 need_frame = true;
+             }
+         }
++        if !hw.connected() {
++            input.disconnected(&mut scene, now);
++        }
+         if !hw.connected() && hw.try_connect(now) {
+             if let Some((w, h)) = hw.size()
+                 && (w != canvas.width() || h != canvas.height())
+@@ -275,6 +279,11 @@ pub fn run() -> i32 {
+         for action in scene.take_actions() {
+             exec.run(action, &mut hw, scene.config());
+         }
++        // The next frame or controls query from a script must see the layout
++        // produced by the frame it just submitted (for example after Fn).
++        for (reply, result) in replies.drain(..) {
++            let _ = reply.send(result);
++        }
+         exec.reap();
+ 
+         let t_actions = woke.elapsed();
+@@ -344,6 +353,8 @@ fn handle_events(
+     canvas: &Canvas,
+     exec: &mut Exec,
+     theme_sync: &mut ThemeSync,
++    input: &mut crate::input::Input,
++    replies: &mut Vec<(Sender<String>, String)>,
+ ) {
+     let mut state_changed = false;
+     for event in rx.try_iter() {
+@@ -393,27 +404,35 @@ fn handle_events(
+                 if mode_change {
+                     apply_bar_policy(scene.config());
+                 }
+-                let _ = reply.send("ok".into());
++                replies.push((reply, "ok".into()));
+             }
+-            Event::Status(reply) => {
+-                let _ = reply.send(status(scene, hw, exec));
++            Event::Controls(reply) => {
++                let _ = reply.send(scene.controls().to_string());
+             }
+-            Event::Haptics(mode, reply) => {
+-                if !hw.connected() {
+-                    let _ = reply.send("error: Touch Bar disconnected".into());
+-                    continue;
+-                }
+-                if !scene.config().haptics && mode != Haptics::Off {
+-                    let _ =
+-                        reply.send("error: Touch Bar haptics are turned off in settings".into());
+-                    continue;
+-                }
+-                // Enabling plays the same pulse as a press at the strip's center.
+-                let result = exec.haptics.set_mode(mode);
+-                let _ = reply.send(match result {
+-                    Ok(()) => "ok".into(),
+-                    Err(e) => format!("error: Trackpad Haptics unavailable: {e}"),
++            Event::Input(id, request, reply) => {
++                let result = input.request(
++                    id,
++                    request,
++                    scene,
++                    hw.connected().then_some(&exec.haptics),
++                    (canvas.width(), canvas.height()),
++                );
++                replies.push((
++                    reply,
++                    result.map_or_else(|e| format!("error: {e}"), |()| "ok".into()),
++                ));
++            }
++            Event::Status(playback, reply) => {
++                let _ = reply.send(status(scene, hw, exec, playback));
++            }
++            Event::Haptics(enabled, reply) => {
++                let result = Config::load().and_then(|mut config| {
++                    config.haptics = enabled;
++                    config.save().map_err(|e| e.to_string())?;
++                    apply_config(scene, exec, config);
++                    Ok(())
+                 });
++                let _ = reply.send(result.map_or_else(|e| format!("error: {e}"), |()| "ok".into()));
+             }
+             Event::Snapshot(path, reply) => {
+                 let result = match canvas.save_png(std::path::Path::new(&path)) {

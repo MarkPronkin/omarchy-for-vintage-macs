@@ -1,20 +1,23 @@
 pkgname=omatouchbar
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Omarchy Touch Bar renderer and GTK settings for T1Bridge'
 url='https://github.com/MarkPronkin/omatouchbar'
 arch=('x86_64')
 license=('MIT')
 depends=('gtk4' 'libadwaita' 'gtk4-layer-shell' 't1bridge')
+optdepends=('trackpad-haptics>=0.1.0-14: Touch Bar gesture feedback')
 makedepends=('cargo' 'git')
 options=('!lto')
 _commit=b0d36cff09885b6bd032d36fb5a661772e124cde
-source=("git+$url.git#commit=$_commit" 'desktop-feedback.patch')
-sha256sums=('SKIP' 'e881b2e98fa1a6d17d412944f2729f8728689ba0de42ec845a04847011c72d09')
+source=("git+$url.git#commit=$_commit" 'desktop-feedback.patch' 'input-api.patch')
+sha256sums=('SKIP' 'e881b2e98fa1a6d17d412944f2729f8728689ba0de42ec845a04847011c72d09'
+            '852db6e1c75ebc11c395f14c3f66fea87abe5a51a4fb799f9ab0d54c877b89ed')
 
 prepare() {
   cd "$pkgname"
-  patch -Np1 < "$srcdir/desktop-feedback.patch"
+  git apply --index "$srcdir/desktop-feedback.patch"
+  git apply --index "$srcdir/input-api.patch"
   cargo fetch --locked
 }
 
@@ -28,5 +31,6 @@ package() {
   install -Dm755 -t "$pkgdir/usr/bin" target/release/{omatouchbar,omatouchbar-settings}
   install -Dm644 packaging/*.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 packaging/*.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
 }

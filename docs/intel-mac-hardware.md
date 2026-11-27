@@ -12,6 +12,12 @@ Omarchy’s x86 hardware pass configures the detected input, audio and USB hardw
 | MacBookPro14,3, EFI `529.140.2.0.0`, kernel `7.2.15-4-omarchy`, verified GMUX runtime interface, Alpine Ridge NHI and Apple BCM43602 | Matched Thunderbolt, Wi-Fi, EC wake and suspend policy | An explicit boot sleep mode and existing manually managed stack take precedence. |
 | MacBookPro14,3 and the T1 ASOC firmware path | Restore panel power and acknowledge active brightness on wake | Retains an existing legacy panel hook. |
 
+## Touch Bar and trackpad APIs
+
+Run `omatouchbar ctl controls` to see the visible controls and strip coordinates. Scripts can tap, hold, drag or send multi-touch frames, Fn input and prompt text through the same handler as physical input. For example, `omatouchbar ctl tap 120 30` taps the control at that point. The package installs the command reference in `/usr/share/doc/omatouchbar/README.md`.
+
+Run `trackpad-haptics capabilities` to query the active backend. Omarchy uses its playback result to show the trackpad settings. Launcher hover, workspace navigation, sliders, held keys, dictation and Touch Bar gestures send feedback through the versioned trackpad API, which applies each source’s settings. The package installs the protocol reference in `/usr/share/doc/trackpad-haptics/api.md`.
+
 ## Installation and recovery
 
 On the selected internal disk the whole-disk ISO installer checks FAT EFI system partitions before formatting. It copies only `EFI/APPLE/EMBEDDEDOS/{FDRData,combined.memboot,version.plist}` into a root-private directory in the live system. After mounting the new ESP it checks the parent disk before restoring the files. Mount or verification errors stop the destructive path. Free-space and pre-mounted layouts retain their existing ESP. Keep an independent same-Mac backup through installation. Ordinary updates never copy firmware onto the ESP.

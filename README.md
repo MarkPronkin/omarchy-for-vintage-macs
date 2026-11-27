@@ -8,6 +8,8 @@ David Heinemeier Hansson (DHH) created Omarchy, and the upstream contributors ma
 
 The `vintage-macs` branch includes experimental support for the 15-inch 2011 MacBook Pro (`MacBookPro8,2`). It adds Intel HD 3000 video decoding and a tool for importing a display color profile. The backlight workaround targets machines whose discrete AMD GPU is already disabled and requires the companion backlight package. [Model-specific notes](docs/macbookpro-2011.md) · [Companion package changes](https://github.com/omacom/omarchy-pkgs/pull/2574)
 
+The fork also carries T1 Touch Bar, Apple SPI haptics, and model-specific speaker and sleep support. The package and ISO branches contain the corresponding build sources. [Intel Mac support and test coverage](docs/intel-mac-hardware.md) · [Package recipes](https://github.com/MarkPronkin/omarchy-for-vintage-macs/tree/vintage-macs-packages/pkgbuilds) · [ISO installer](https://github.com/MarkPronkin/omarchy-for-vintage-macs/tree/vintage-macs-iso)
+
 When reporting a result, include your Mac’s model identifier, the commit you tested, what you tried, and what happened. For the 2011 MacBook Pro, clean-install, reboot, and suspend/resume results are especially helpful. [Upstream review of the 2011 MacBook Pro changes](https://github.com/omacom/omarchy/pull/18571)
 
 ## The Omarchy Manual

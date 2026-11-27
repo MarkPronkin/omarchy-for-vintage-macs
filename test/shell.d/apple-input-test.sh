@@ -44,6 +44,20 @@ echo MacBookPro14,3 >"$model"
 fresh
 update
 [[ ! -s $work/calls ]] || fail "a PC launched a hardware action"
+
+# An optional backend can provide desktop feedback on a different transport.
+# Menu readiness follows the player's response even when no Apple driver matches.
+cat > "$work/bin/trackpad-haptics" <<'SH'
+#!/bin/bash
+[[ $* == capabilities ]] && cat "$WORK/capabilities"
+SH
+chmod +x "$work/bin/trackpad-haptics"
+echo '{"playback":true}' >"$work/capabilities"
+run omarchy-hw-apple-input trackpad-ready || fail "a ready API backend was hidden"
+echo '{"playback":false}' >"$work/capabilities"
+if run omarchy-hw-apple-input trackpad-ready; then fail "an unavailable backend appeared in Setup"; fi
+pass "trackpad menu readiness follows the public API independently of driver provisioning"
+
 echo 'Apple Inc.' >"$vendor"
 echo MacBookPro15,1 >"$model"
 echo 8601 >"$usb/idProduct"

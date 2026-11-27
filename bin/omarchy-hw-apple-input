@@ -4,6 +4,13 @@
 # omarchy:args=<t1|trackpad|trackpad-ready|speakers|alpine-ridge|sleep>
 # omarchy:hidden=true
 
+# Playback readiness follows the player's active backend, including user profiles.
+if [[ ${1:-} == "trackpad-ready" ]]; then
+  set -o pipefail
+  trackpad-haptics capabilities 2>/dev/null | jq -e '.playback == true' >/dev/null
+  exit $?
+fi
+
 sys=${OMARCHY_SYS_ROOT:-/sys}
 [[ -r $sys/class/dmi/id/sys_vendor && $(<"$sys/class/dmi/id/sys_vendor") == "Apple Inc." ]] || exit 1
 
@@ -28,10 +35,6 @@ case ${1:-} in
       MacBook9,1|MacBookPro14,3)
         [[ -d $sys/bus/spi/devices/spi-APP000D:00 || -d $sys/bus/acpi/devices/APP000D:00 ]] && exit 0 ;;
     esac
-    ;;
-  trackpad-ready)
-    actuator=$sys/bus/spi/devices/spi-APP000D:00/haptic_click
-    [[ -w $actuator && -r $actuator && $(<"$actuator") == ready* ]] && exit 0
     ;;
   alpine-ridge)
     [[ $model == "MacBookPro14,3" ]] || exit 1

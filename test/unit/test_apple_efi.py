@@ -46,9 +46,17 @@ class AppleFirmware(unittest.TestCase):
             private = root / "private"
             paths = {"/sys/class/dmi/id/product_name": model, "/sys/class/block": block,
                      "/run/omarchy-apple-efi": private}
-            drive = {"type": "disk", "rm": False, "tran": "usb", "children": [
-                {"parttype": "other", "path": "/dev/unused"},
-                {"parttype": apple_efi.ESP_TYPE, "path": "/dev/selected-esp"}]}
+            partitions = [
+                {"type": "part", "parttype": "other", "path": "/dev/unused"},
+                {"type": "part", "parttype": apple_efi.ESP_TYPE, "path": "/dev/selected-esp"}]
+            drive = {"type": "disk", "path": str(disk), "rm": False, "tran": "usb", "children": partitions}
+
+            def lsblk(command, *, text):
+                self.assertEqual(command[-1], str(disk))
+                # Without NAME or --tree, lsblk returns all three records at the top level.
+                records = [drive] if "--tree" in command else [
+                    {k: v for k, v in drive.items() if k != "children"}, *partitions]
+                return json.dumps({"blockdevices": records})
 
             def mount(command, *, check):
                 self.assertTrue(check)
@@ -61,9 +69,14 @@ class AppleFirmware(unittest.TestCase):
 
             with mock.patch.object(apple_efi, "Path", side_effect=lambda path: paths.get(str(path), Path(path))), \
                  mock.patch.object(Path, "is_block_device", return_value=True), \
-                 mock.patch("subprocess.check_output", side_effect=lambda *a, **kw: json.dumps({"blockdevices": [drive]})), \
+                 mock.patch("subprocess.check_output", side_effect=lsblk), \
                  mock.patch("subprocess.run", side_effect=mount) as operations:
                 self.assertIsNone(apple_efi.stage(str(disk)))
+                operations.assert_not_called()
+                with mock.patch("subprocess.check_output", return_value=json.dumps({"blockdevices": [
+                        {**drive, "path": "/dev/unselected"}]})):
+                    with self.assertRaisesRegex(RuntimeError, "Stopping before partitioning"):
+                        apple_efi.stage(str(disk))
                 operations.assert_not_called()
                 drive["tran"] = "nvme"
                 saved = apple_efi.stage(str(disk))

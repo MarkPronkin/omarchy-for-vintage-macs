@@ -58,9 +58,12 @@ def stage(disk: str) -> Path | None:
     if not device.is_block_device():
         return None
     result = subprocess.check_output(
-        ["lsblk", "--json", "--paths", "-o", "PATH,TYPE,RM,TRAN,PARTTYPE", str(device)], text=True
+        ["lsblk", "--json", "--tree", "--paths", "-o", "PATH,TYPE,RM,TRAN,PARTTYPE", str(device)], text=True
     )
-    drive, = json.loads(result)["blockdevices"]
+    roots = json.loads(result)["blockdevices"]
+    if len(roots) != 1 or roots[0]["path"] != str(device):
+        raise RuntimeError(f"Could not identify the selected disk {device} in the lsblk tree. Stopping before partitioning.")
+    drive = roots[0]
     if drive["type"] != "disk" or drive["rm"] or drive["tran"] == "usb":
         return None
     # diskseq changes on device replacement; /run disappears on reboot.
@@ -76,7 +79,7 @@ def stage(disk: str) -> Path | None:
         mount = root / "esp"
         mount.mkdir()
         for part in drive.get("children", ()):
-            if (part.get("parttype") or "").lower() != ESP_TYPE:
+            if part["type"] != "part" or (part.get("parttype") or "").lower() != ESP_TYPE:
                 continue
             subprocess.run(["mount", "-t", "vfat", "-o", "ro,nosuid,nodev,noexec,umask=077", part["path"], mount], check=True)
             try:

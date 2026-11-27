@@ -648,6 +648,7 @@ def arch_install_system(ctx: InstallContext) -> None:
     mirror_handler = ctx.state["mirror_handler"]
     config = handler.config
     pre_mounted = arch.is_pre_mount(config)
+    apple_backup = None
 
     if free_space_plan(ctx) is not None:
         info("› partitioning + formatting + encrypting (free space)")
@@ -663,6 +664,12 @@ def arch_install_system(ctx: InstallContext) -> None:
                     if dev_path:
                         replaced_guids |= _disk_partition_guids(Path(dev_path))
         ctx.state["replaced_partition_guids"] = replaced_guids
+        disk = _install_disk(ctx)
+        if disk:
+            from . import apple_efi
+            apple_backup = apple_efi.stage(disk)
+            if apple_backup:
+                info("› preserved Apple T1 firmware from the target disk")
 
         info("› partitioning + formatting + encrypting")
         with _time_step("STEP.perform_filesystem_operations"):
@@ -681,6 +688,10 @@ def arch_install_system(ctx: InstallContext) -> None:
         if not pre_mounted:
             with _time_step("STEP.mount_ordered_layout"):
                 installer.mount_ordered_layout()
+                if apple_backup:
+                    esp = ctx.target / _installer_esp_mount(installer).lstrip("/")
+                    apple_efi.restore(apple_backup, esp, disk)
+                    info("› restored Apple T1 firmware to the new EFI system partition")
 
         with _time_step("STEP.sanity_check"):
             arch.sanity_check(installer)

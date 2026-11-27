@@ -115,7 +115,30 @@ BarWidget {
   // smaller deltas until they make a notch's worth.
   property real wheelAccumulator: 0
 
+  // Focus is asynchronous. Expire an unanswered scroll request so a later
+  // keyboard switch to the same workspace stays silent.
+  Timer {
+    id: scrollFeedback
+    property int workspaceId: -1
+    interval: 1000
+  }
+
+  // Wheel events include small momentum deltas after the row has stopped.
+  // Keep one boundary cue for that burst, then rearm after a pause.
+  Timer {
+    id: edgeFeedback
+    property int workspaceId: -1
+    interval: 350
+
+    function play(workspace) {
+      if (!running || workspaceId !== workspace) Haptics.play("warning", "workspaces")
+      workspaceId = workspace
+      restart()
+    }
+  }
+
   function scrollWorkspaces(delta) {
+    if (edgeFeedback.running && delta !== 0) edgeFeedback.restart()
     var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
     root.wheelAccumulator = wheel.remainder
     if (wheel.steps === 0) return
@@ -126,7 +149,17 @@ BarWidget {
     var index = ids.indexOf(root.activeWorkspaceId())
     if (index === -1) return
     var target = ids[Util.clamp(index - wheel.steps, 0, ids.length - 1)]
-    if (target !== ids[index]) root.focusWorkspace(target)
+    if (!Haptics.available) {
+      if (target !== ids[index]) root.focusWorkspace(target)
+      return
+    }
+    if (target === ids[index]) {
+      edgeFeedback.play(target)
+      return
+    }
+    scrollFeedback.workspaceId = target
+    scrollFeedback.restart()
+    root.focusWorkspace(target)
   }
 
   // The workspace each monitor shows carries its layout: a square tiles, a
@@ -186,11 +219,27 @@ BarWidget {
   }
 
   Component.onCompleted: refresh()
-  onMonitorChanged: root.showActiveMode()
+  onMonitorChanged: {
+    edgeFeedback.stop()
+    scrollFeedback.stop()
+    root.showActiveMode()
+  }
 
   Connections {
     target: root.monitor
-    function onActiveWorkspaceChanged() { root.showActiveMode() }
+    function onActiveWorkspaceChanged() {
+      var active = root.activeWorkspaceId()
+      if (active > 0 && active !== edgeFeedback.workspaceId) edgeFeedback.stop()
+      if (scrollFeedback.running && active > 0) {
+        scrollFeedback.stop()
+        if (active === scrollFeedback.workspaceId) {
+          var ids = root.workspaceIds()
+          if (active === ids[0] || active === ids[ids.length - 1]) edgeFeedback.play(active)
+          else Haptics.play("tick", "workspaces")
+        }
+      }
+      root.showActiveMode()
+    }
   }
 
   Connections {
@@ -277,6 +326,7 @@ BarWidget {
         fixedWidth: root.vertical ? root.barSize : Style.space(20)
         fixedHeight: root.barSize
         onPressed: function() {
+          scrollFeedback.stop()
           if (shown) root.cycleLayout()
           else root.focusWorkspace(modelData)
         }

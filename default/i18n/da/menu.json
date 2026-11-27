@@ -357,6 +357,12 @@
   "trigger.tests.disk-speedtest": {
     "label": "Diskhastighedstest"
   },
+  "setup.touch-bar": {
+    "label": "Touch Bar"
+  },
+  "setup.trackpad-haptics": {
+    "label": "Haptisk feedback på pegefelt"
+  },
   "setup.input": {
     "label": "Input"
   },

@@ -20,6 +20,11 @@
 # that moment lands on "Open report page". The relaunch below covers what the
 # handler did, and systemd-coredump with omarchy-crash-watch reports the crash.
 run_shell() {
+  local actuator=/sys/bus/spi/devices/spi-APP000D:00/haptic_click
+  unset OMARCHY_TRACKPAD_HAPTICS
+  if [[ -w $actuator && -r /usr/share/trackpad-haptics/Feedback.qml && $(<"$actuator") == ready* ]]; then
+    export OMARCHY_TRACKPAD_HAPTICS=1
+  fi
   local startup_background
   startup_background=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
   OMARCHY_STARTUP_BACKGROUND="$startup_background" \

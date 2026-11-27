@@ -1,30 +1,39 @@
-# Fix NVMe suspend issues on MacBook models
-# This prevents NVMe drives from failing to wake from sleep properly
-MACBOOK_MODEL=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
+# Apple NVMe controllers on these Macs can disappear on wake from D3cold.
+# The 15-inch models have a Radeon at the address used by the old service.
+(
+  [[ -r /sys/class/dmi/id/sys_vendor && $(</sys/class/dmi/id/sys_vendor) == "Apple Inc." ]] || exit 0
+  model=$(cat /sys/class/dmi/id/product_name 2>/dev/null) || exit 0
+  case "$model" in
+    MacBook8,1|MacBook9,1|MacBook10,1|MacBookPro1[34],[123]) ;;
+    *) exit 0 ;;
+  esac
 
-if [[ $MACBOOK_MODEL =~ MacBook(8,1|9,1|10,1)|MacBookPro13,[123]|MacBookPro14,[123] ]]; then
-  echo "Detected MacBook model: $MACBOOK_MODEL"
-
-  NVME_DEVICE="/sys/bus/pci/devices/0000:01:00.0/d3cold_allowed"
-
-  if [[ -f $NVME_DEVICE ]]; then
-    echo "Applying NVMe suspend fix..."
-
-    sudo mkdir -p /etc/systemd/system
-    sudo tee /etc/systemd/system/omarchy-nvme-suspend-fix.service >/dev/null <<'EOF'
-[Unit]
-Description=Omarchy NVMe Suspend Fix for MacBook
-
-[Service]
-ExecStart=/bin/bash -c 'echo 0 > /sys/bus/pci/devices/0000\:01\:00.0/d3cold_allowed'
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-    sudo systemctl enable omarchy-nvme-suspend-fix.service
-  else
-    echo "Warning: NVMe device not found at expected PCI address (0000:01:00.0)"
-    echo "This fix may not be needed for this MacBook model"
+  unit=/etc/systemd/system/omarchy-nvme-suspend-fix.service
+  legacy_sha=7dcd24e421986f79b6f9c51b3165443752953364e4355af8e76baa1329b0d61c
+  if [[ ! -L $unit && -f $unit ]] && [[ $(sha256sum "$unit") == "$legacy_sha  $unit" ]]; then
+    sudo systemctl disable omarchy-nvme-suspend-fix.service
+    sudo rm -- "$unit"
+    sudo systemctl daemon-reload
   fi
-fi
+
+  case "$model" in
+    MacBookPro13,3|MacBookPro14,3) exit 0 ;;
+  esac
+
+  rule='ACTION=="bind", SUBSYSTEM=="pci", DRIVER=="nvme", ATTR{vendor}=="0x106b", ATTR{class}=="0x010802", TEST=="d3cold_allowed", ATTR{d3cold_allowed}="0"'
+  rule_file=/etc/udev/rules.d/80-omarchy-apple-nvme-suspend.rules
+  if [[ -e $rule_file || -L $rule_file ]]; then
+    [[ ! -L $rule_file ]] && grep -Fxq "$rule" "$rule_file" || exit 0
+  else
+    sudo mkdir -p /etc/udev/rules.d
+    printf '%s\n' "$rule" | sudo tee "$rule_file" >/dev/null
+    sudo udevadm control --reload
+  fi
+
+  for controller in /sys/bus/pci/drivers/nvme/????:??:??.?; do
+    if [[ -e $controller/d3cold_allowed && $(<"$controller/vendor") == 0x106b &&
+          $(<"$controller/class") == 0x010802 ]]; then
+      echo 0 | sudo tee "$controller/d3cold_allowed" >/dev/null
+    fi
+  done
+)

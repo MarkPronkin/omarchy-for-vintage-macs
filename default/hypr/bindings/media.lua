@@ -37,3 +37,16 @@ o.bind("XF86Eject", "Eject media", "eject", { locked = true })
 o.bind("SHIFT + XF86AudioMute", "Switch audio output", "omarchy-audio-output-switch", { locked = true })
 o.bind("SHIFT + XF86AudioPause", "Switch media source", "omarchy-audio-source-switch", { locked = true })
 o.bind("SHIFT + XF86AudioPlay", "Switch media source", "omarchy-audio-source-switch", { locked = true })
+
+-- The optional driver grants write access to the two actuator controls at bind.
+local haptics = "/usr/share/trackpad-haptics/media-key-holds.lua"
+local file = io.open(haptics)
+if file then
+  file:close()
+  local actuator = io.open("/sys/bus/spi/devices/spi-APP000D:00/haptic_click")
+  if actuator then
+    local ready = actuator:read("l")
+    actuator:close()
+    if ready and ready:match("^ready ") then dofile(haptics) end
+  end
+end

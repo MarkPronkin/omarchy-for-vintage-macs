@@ -1,0 +1,66 @@
+#!/bin/bash
+
+# omarchy:summary=Detect the Intel Mac hardware supported by Omarchy's input drivers
+# omarchy:args=<t1|trackpad|trackpad-ready|speakers|alpine-ridge|sleep>
+# omarchy:hidden=true
+
+sys=${OMARCHY_SYS_ROOT:-/sys}
+[[ -r $sys/class/dmi/id/sys_vendor && $(<"$sys/class/dmi/id/sys_vendor") == "Apple Inc." ]] || exit 1
+
+model=
+[[ ! -r $sys/class/dmi/id/product_name ]] || model=$(<"$sys/class/dmi/id/product_name")
+
+case ${1:-} in
+  t1)
+    # Normal bridgeOS and its pre-provisioning ACPI companion. A Mac can
+    # start without a usable USB descriptor after its ESP has been erased.
+    for dir in "$sys"/bus/usb/devices/*; do
+      [[ -r $dir/idVendor && -r $dir/idProduct &&
+        $(<"$dir/idVendor") == "05ac" && $(<"$dir/idProduct") == "8600" ]] && exit 0
+    done
+    case $model in
+      MacBookPro1[34],[23]) [[ -d $sys/bus/acpi/devices/APP7777:00 ]] && exit 0 ;;
+    esac
+    ;;
+  trackpad)
+    # Both the transport and a verified actuator gain table are required.
+    case $model in
+      MacBook9,1|MacBookPro14,3)
+        [[ -d $sys/bus/spi/devices/spi-APP000D:00 || -d $sys/bus/acpi/devices/APP000D:00 ]] && exit 0 ;;
+    esac
+    ;;
+  trackpad-ready)
+    actuator=$sys/bus/spi/devices/spi-APP000D:00/haptic_click
+    [[ -w $actuator && -r $actuator && $(<"$actuator") == ready* ]] && exit 0
+    ;;
+  alpine-ridge)
+    [[ $model == "MacBookPro14,3" ]] || exit 1
+    for pci in "$sys"/bus/pci/drivers/xhci_hcd/*:*; do
+      [[ -r $pci/vendor && -r $pci/device && $(<"$pci/vendor") == "0x8086" &&
+        $(<"$pci/device") == "0x15d4" ]] && exit 0
+    done
+    ;;
+  sleep)
+    # The attended lid/USB tests used this firmware, Omarchy kernel and GMUX
+    # handoff. Stock Radeon boot and other firmware have different wake paths.
+    [[ $model == "MacBookPro14,3" &&
+      -r $sys/class/dmi/id/bios_version && $(<"$sys/class/dmi/id/bios_version") == "529.140.2.0.0" &&
+      $(uname -r) == "7.2.15-4-omarchy" && -e $sys/module/amdgpu/parameters/mbp143_gmux_runpm ]] || exit 1
+    for pci in "$sys"/bus/pci/drivers/thunderbolt/*:*; do
+      [[ -r $pci/vendor && $(<"$pci/vendor") == "0x8086" && $(<"$pci/device") == "0x15d2" ]] || continue
+      for wifi in "$sys"/bus/pci/drivers/brcmfmac/*:*; do
+        [[ -r $wifi/subsystem_device && $(<"$wifi/vendor") == "0x14e4" &&
+          $(<"$wifi/device") == "0x43ba" && $(<"$wifi/subsystem_vendor") == "0x106b" &&
+          $(<"$wifi/subsystem_device") == "0x0173" ]] && exit 0
+      done
+    done
+    ;;
+  speakers)
+    [[ $model == "MacBookPro14,3" ]] || exit 1
+    for codec in "$sys"/class/sound/hwC*D*; do
+      [[ -r $codec/vendor_id && -r $codec/subsystem_id &&
+        $(<"$codec/vendor_id") == "0x10138409" && $(<"$codec/subsystem_id") == "0x106b3900" ]] && exit 0
+    done
+    ;;
+esac
+exit 1

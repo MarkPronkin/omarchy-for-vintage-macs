@@ -1,0 +1,43 @@
+#!/bin/bash
+
+# omarchy:summary=Provision supported Intel Mac devices during an update
+# omarchy:hidden=true
+# omarchy:requires-sudo=true
+
+set -u
+sys=${OMARCHY_SYS_ROOT:-/sys}
+[[ -r $sys/class/dmi/id/sys_vendor && $(<"$sys/class/dmi/id/sys_vendor") == "Apple Inc." ]] || exit 0
+status=0
+if omarchy-hw-apple-input sleep; then
+  omarchy-setup-apple-input sleep || status=1
+fi
+if omarchy-hw-apple-input alpine-ridge; then
+  omarchy-setup-apple-input alpine-ridge || status=1
+fi
+if omarchy-hw-apple-input trackpad; then
+  omarchy-setup-apple-input trackpad-driver && omarchy-setup-apple-input trackpad || status=1
+fi
+if omarchy-hw-apple-input speakers; then
+  if omarchy-setup-apple-input speakers; then
+    if ! omarchy-done check apple-speaker-tuning && pactl info >/dev/null 2>&1; then
+      unit=mbp143-open-matched-speakers.service
+      local_unit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit
+      if [[ ( -e $local_unit || -L $local_unit ) && $(systemctl --user is-enabled "$unit" 2>/dev/null || :) != enabled ]]; then
+        omarchy-done mark apple-speaker-tuning || status=1
+      else
+        omarchy-audio-tuning on && omarchy-done mark apple-speaker-tuning || status=1
+      fi
+    fi
+  else
+    status=1
+  fi
+fi
+if omarchy-hw-apple-input t1; then
+  # Keep the strip independent of the fingerprint stack and of EFI import.
+  if omarchy-setup-apple-input t1; then
+    omarchy-setup-apple-input touch-id || status=1
+  else
+    status=1
+  fi
+fi
+exit "$status"

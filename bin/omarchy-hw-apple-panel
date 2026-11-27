@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# omarchy:summary=Print the connector of the supported wide-gamut Apple internal panel
+# omarchy:hidden=true
+
+sys=${OMARCHY_SYS_ROOT:-/sys}
+for dir in "$sys"/class/drm/card*-eDP-*; do
+  [[ -r $dir/status && $(<"$dir/status") == "connected" && -r $dir/edid ]] || continue
+  # The manufacturer is big-endian and the product is little-endian in EDID.
+  if [[ $(od -An -tx1 -j8 -N4 "$dir/edid") == " 06 10 30 a0" ]]; then
+    port=${dir##*/}
+    echo "${port#*-}"
+    exit 0
+  fi
+done
+exit 1

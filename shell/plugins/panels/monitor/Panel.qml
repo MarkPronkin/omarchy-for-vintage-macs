@@ -839,7 +839,9 @@ Panel {
       var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
       root.wheelAccumulator = wheel.remainder
       if (wheel.steps === 0) return
-      root.setBrightness(root.brightnessPercent + wheel.steps * 5)
+      var previous = root.brightnessPercent
+      root.setBrightness(previous + wheel.steps * 5)
+      if (root.brightnessPercent !== previous) Haptics.play("tick", "sliders")
       root.showBrightnessOsd(root.brightnessPercent)
     }
   }
@@ -1059,8 +1061,9 @@ Panel {
               foreground: root.bar.foreground
               outline: true
 
-              PanelSlider {
+              HapticSlider {
                 id: brightnessSlider
+                percentScale: 1
                 bar: root.bar
                 anchors.fill: parent
                 anchors.leftMargin: Style.space(6)

@@ -112,6 +112,24 @@ printf 'Sink Input #42\n  Sink: 267\n  node.name = "omarchy_speaker_tuning_outpu
 [[ $(resolve) == "$physical" ]] || fail "the shipped tuning output still resolves through its stream"
 pass "shipped tuning output resolves through its stream"
 
+# An independently hosted speaker tuning has no matching recipe in the
+# Omarchy tree. Its physical endpoint is hidden only after it links to it.
+fronted_sink() {
+  OMARCHY_PATH="$test_home" TEST_DATA="$test_home/data" \
+    PATH="$test_bin:$ROOT/bin:$PATH" bash "$ROOT/bin/omarchy-audio-tuning" fronted-sink
+}
+
+printf '870\tomarchy_speaker_tuning\tPipeWire\tfloat32le 2ch 48000Hz\tRUNNING\n' >>"$test_home/data/sinks"
+[[ $(fronted_sink) == "$physical" ]] || fail "an independently hosted tuning identifies its linked speakers"
+pass "independently hosted tuning identifies its linked speakers"
+
+mv "$test_home/data/sink-inputs" "$test_home/data/unlinked-inputs"
+if fronted_sink; then
+  fail "an unlinked independently hosted tuning leaves the speakers available"
+fi
+mv "$test_home/data/unlinked-inputs" "$test_home/data/sink-inputs"
+pass "unlinked independently hosted tuning leaves the speakers available"
+
 # Keep custom stream suffixes that the existing prefix rule already handles.
 printf 'Sink Input #42\n  Sink: 267\n  node.name = "omarchy_speaker_tuning-playback"\n' >"$test_home/data/sink-inputs"
 [[ $(resolve) == "$physical" ]] || fail "custom legacy tuning suffixes still resolve"

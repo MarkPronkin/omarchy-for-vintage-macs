@@ -52,6 +52,10 @@ has_kernel_driver() {
 }
 
 for dev in "$usb_devices_path"/*; do
+  if [[ -r $dev/idProduct && $(<"$dev/idProduct") == "8600" && -r $dev/idVendor &&
+    $(<"$dev/idVendor") == "05ac" && -S /run/t1bridge/fingerprint.sock ]]; then
+    exit 0
+  fi
   # The device's own product descriptor usually names it, e.g. "Goodix
   # Fingerprint USB Device" — driver-independent and vendor-agnostic.
   if [[ -r $dev/product ]]; then

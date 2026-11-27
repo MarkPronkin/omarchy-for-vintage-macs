@@ -122,7 +122,9 @@ packages=(libfprint-git fprintd usbutils)
 # so this would remove the only driver they have without asking. Check who owns
 # the library: the TOD packages are named differently per vendor.
 libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)
-if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then
+if [[ $libfprint_owner == "libfprint-t1bridge" ]]; then
+  packages=(libfprint-t1bridge fprintd-t1bridge usbutils)
+elif [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then
   echo -e "\e[33mlibfprint is provided by $libfprint_owner; keeping it and skipping libfprint-git.\e[0m"
   packages=(fprintd usbutils)
 fi

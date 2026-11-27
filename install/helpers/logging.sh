@@ -51,6 +51,7 @@ omarchy_leaf_platform() {
   case "$1" in
     hardware/intel/* | \
       hardware/apple/* | \
+      user/hardware/apple/* | \
       hardware/asus-rog.sh | \
       hardware/framework16.sh | \
       hardware/framework/qmk-hid.sh | \

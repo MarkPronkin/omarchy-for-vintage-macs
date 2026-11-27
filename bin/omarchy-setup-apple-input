@@ -1,0 +1,284 @@
+#!/bin/bash
+
+# omarchy:summary=Configure the installed Intel Mac input hardware
+# omarchy:args=<trackpad-driver|trackpad|speakers|alpine-ridge|sleep|t1|touch-id>
+# omarchy:hidden=true
+# omarchy:requires-sudo=true
+
+set -euo pipefail
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+user=$(id -un)
+
+join_group() {
+  if [[ " $(id -nG "$user") " != *" $1 "* ]]; then
+    sudo usermod -aG "$1" "$user"
+    echo "Sign in again to activate $1 access."
+  fi
+}
+
+kernel_headers() {
+  local base release name
+  for base in /usr/lib/modules/*/pkgbase; do
+    [[ -f $base ]] || continue
+    release=${base%/pkgbase}
+    [[ ${release##*/} =~ $1 ]] || continue
+    [[ -e $release/build/Makefile ]] && continue
+    name=$(<"$base")
+    [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || return 1
+    omarchy-pkg-add "$name-headers" || return 1
+    [[ -e $release/build/Makefile ]] || { echo "Missing matching headers for ${release##*/}." >&2; return 1; }
+  done
+}
+
+# Only touch the original legacy driver files. A modified rule may express
+# an administrator's USB policy. Check every file before parking any of them.
+legacy_rules() {
+  local action=$1 name file digest expected
+  while read -r expected name; do
+    file=/etc/$name
+    [[ -e $file || -L $file ]] || continue
+    digest=$(sha256sum -- "$file") || return 1
+    if [[ -L $file || ${digest%% *} != "$expected" || -e $file.before-t1bridge || -L $file.before-t1bridge ]]; then
+      echo "Review $file before switching from the legacy iBridge driver. See Mac support in the manual." >&2
+      return 1
+    fi
+    if [[ $action == "park" ]]; then
+      sudo mv -T -- "$file" "$file.before-t1bridge" || return 1
+    fi
+  done <<'RULES'
+3a2a0357bdbb810373384b9b8efa676a8bd90a786ab0d2993cccd7d8bd6408da udev/rules.d/99-ibridge.rules
+2f19937f89f8d642aa2d1383656391b9c2f5035b325ad39c618be26409ca625a modprobe.d/apple-touchbar.conf
+fbd1350814b119f7017984b1be2ed410d48d4c51256c96ac3d9988815f9e9330 modules-load.d/apple-touchbar.conf
+580b29ebb037ae8745e6c60bea99202c8185d6327745a12a6597bc8c042f7efa modprobe.d/blacklist-appletbdrm.conf
+RULES
+}
+
+configure_xart_firewall() {
+  local dev iface status peer=fe80::aede:48ff:fe33:4455
+  # bridgeOS uses this fixed link-local peer (t1-daemons/xart_service.rs).
+  # UFW rules persist across boots, where a generic name such as eth0 can
+  # belong to a different adapter. Only create a rule on the private name.
+  status=$(sudo env LC_ALL=C ufw status) || return 1
+  [[ $status == "Status: active"* ]] || return 0
+  for dev in /sys/class/net/*; do
+    [[ -L $dev/device/driver && $(readlink -f "$dev/device/driver") == */apple_t1_ncm &&
+      $(<"$dev/device/bInterfaceNumber") == "04" && $(<"$dev/device/../idVendor") == "05ac" &&
+      $(<"$dev/device/../idProduct") == "8600" && $(<"$dev/device/../bConfigurationValue") == "2" ]] || continue
+    iface=${dev##*/}
+    if sudo ip6tables -C ufw6-user-input -i "$iface" -s "$peer/128" -p tcp -m tcp --dport 61500 -j ACCEPT 2>/dev/null; then
+      return 0
+    fi
+    if [[ $iface == "t1bridge0" ]]; then
+      sudo ufw allow in on "$iface" proto tcp from "$peer" to any port 61500 comment t1bridge-xart-private
+    else
+      local link=/etc/systemd/network/49-omarchy-t1.link
+      if [[ ! -e $link && ! -L $link && ! -e /sys/class/net/t1bridge0 ]]; then
+        sudo install -Dm644 "$OMARCHY_PATH/default/hardware/apple/49-omarchy-t1.link" "$link"
+      fi
+      echo "Touch ID needs the private bridgeOS link. Restart, run omarchy update, and check the xART firewall instructions if you use custom network naming." >&2
+      return 1
+    fi
+    return
+  done
+  echo "The T1 private network interface is unavailable. Check t1bridge status after restarting." >&2
+  return 1
+}
+
+case ${1:-} in
+  alpine-ridge)
+    omarchy-hw-apple-input alpine-ridge || exit 0
+    rule=/etc/udev/rules.d/80-omarchy-alpine-ridge.rules
+    if [[ ! -e $rule && ! -L $rule ]]; then
+      sudo install -Dm644 "$OMARCHY_PATH/default/hardware/apple/80-omarchy-alpine-ridge.rules" "$rule"
+      # The installer also runs inside an offline chroot.
+      if [[ -S /run/udev/control ]]; then sudo udevadm control --reload; fi
+    fi
+    ;;
+  sleep)
+    omarchy-hw-apple-input sleep || exit 0
+    # Existing hand-built modules/units remain under their owner's control.
+    if [[ -e /etc/systemd/system/mbp143-s2idle.service || -d /usr/lib/modules/$(uname -r)/updates/mbp143-s2idle ]]; then exit 0; fi
+    kernel_headers '^7\.2\.15-4-omarchy$'
+    omarchy-pkg-add macbookpro14-sleep-dkms
+    if ! dkms status -m macbookpro14-sleep -k "$(uname -r)" | grep -q ': installed'; then
+      sudo dkms install -m macbookpro14-sleep -v 1 -k "$(uname -r)"
+    fi
+    if [[ ! -e /var/lib/omarchy/macbookpro14-sleep-configured ]]; then
+      sudo omarchy-boot-rebuild
+      if [[ $(systemctl is-enabled omarchy-macbookpro-sleep.service 2>/dev/null || :) != masked ]]; then
+        sudo systemctl enable omarchy-macbookpro-sleep.service
+      fi
+      sudo install -d /var/lib/omarchy
+      sudo touch /var/lib/omarchy/macbookpro14-sleep-configured
+    fi
+    ;;
+  speakers)
+    omarchy-hw-apple-input speakers || exit 0
+    # Preserve an existing upstream/AUR module and its DKMS configuration.
+    if omarchy-pkg-missing snd-hda-macbookpro-dkms-git; then
+      bases=(/usr/lib/modules/7.2.15-*/pkgbase)
+      if [[ ! -f ${bases[0]} ]]; then
+        echo "The bundled CS8409 codec needs Linux 7.2.15. Keeping the current audio configuration." >&2
+        exit 1
+      fi
+      kernel_headers '^7\.2\.15-'
+      omarchy-pkg-add snd-hda-macbookpro-dkms
+      for base in "${bases[@]}"; do
+        release=${base%/pkgbase}
+        if ! dkms status -m snd-hda-macbookpro -k "${release##*/}" | grep -q ': installed'; then
+          sudo dkms install -m snd-hda-macbookpro -v 0.1 -k "${release##*/}"
+        fi
+      done
+    fi
+    omarchy-pkg-add macbookpro-cs8409
+    ;;
+  trackpad-driver)
+    omarchy-hw-apple-input trackpad || exit 0
+    kernel_headers '^(7\.2\.15|7\.3\.6)-'
+    legacy=0
+    if omarchy-pkg-present macbook12-spi-driver-dkms; then
+      # The old package supplies both applespi and the legacy Touch Bar. Keep
+      # it until T1Bridge owns the strip and every bootable kernel is covered.
+      if omarchy-hw-apple-input t1 && { omarchy-pkg-missing t1bridge-dkms || [[ ! -e /dev/dri/touchbar ]]; }; then
+        echo "Keeping the existing SPI driver until T1Bridge is ready." >&2
+        exit 1
+      fi
+      for base in /usr/lib/modules/*/pkgbase; do
+        release=${base%/pkgbase}
+        case ${release##*/} in 7.2.15-*|7.3.6-*) ;; *) echo "Keeping the existing SPI driver for ${release##*/}." >&2; exit 1 ;; esac
+      done
+      legacy=1
+      sudo pacman -S --needed --noconfirm --ask 4 -- applespi-haptics-dkms
+    else
+      omarchy-pkg-add applespi-haptics-dkms
+    fi
+    # Post-transaction DKMS hook failures do not make pacman fail. On an old
+    # installation restore its keyboard provider if the replacement failed.
+    for base in /usr/lib/modules/*/pkgbase; do
+      [[ -f $base ]] || continue
+      release=${base%/pkgbase}
+      case ${release##*/} in
+        7.2.15-*|7.3.6-*)
+          if ! dkms status -m applespi-haptics -k "${release##*/}" | grep -q ': installed' &&
+             ! sudo dkms install -m applespi-haptics -v 0.1.0 -k "${release##*/}"; then
+            if (( legacy )); then sudo pacman -S --noconfirm --ask 4 -- macbook12-spi-driver-dkms; fi
+            echo "Check the applespi-haptics DKMS build for ${release##*/} and run omarchy update again." >&2
+            exit 1
+          fi ;;
+      esac
+    done
+    omarchy-pkg-add trackpad-haptics
+    ;;
+  trackpad)
+    omarchy-hw-apple-input trackpad || exit 0
+    omarchy-done check apple-trackpad-input && exit 0
+    legacy_unit=/etc/systemd/system/multi-user.target.wants/trackpad-haptics-driver@$(id -u).service
+    if [[ -L $legacy_unit && ! -e $legacy_unit && $(readlink "$legacy_unit") == /usr/lib/systemd/system/trackpad-haptics-driver@.service ]]; then
+      sudo rm -- "$legacy_unit"
+      sudo systemctl daemon-reload
+    fi
+    join_group trackpad-haptics
+    # enable works offline in the ISO chroot. The player is socket-activated.
+    if [[ $(systemctl --user is-enabled trackpad-haptics.socket 2>/dev/null || :) != "masked" ]]; then
+      systemctl --user enable trackpad-haptics.socket
+    fi
+    omarchy-done mark apple-trackpad-input
+    ;;
+  t1)
+    omarchy-hw-apple-input t1 || exit 0
+    legacy_rules check
+    state=/var/lib/omarchy/t1bridge
+    # Persist unfinished system setup across failed package transactions.
+    if omarchy-pkg-missing t1bridge t1bridge-dkms; then
+      sudo install -d -m755 "$state"
+      sudo touch "$state/setup-pending"
+    fi
+    new_driver=0
+    omarchy-pkg-missing t1bridge-dkms && new_driver=1
+    if (( new_driver )) || [[ -f $state/setup-pending ]]; then kernel_headers '.*'; fi
+    omarchy-pkg-add t1bridge t1bridge-dkms t1bridge-omarchy omatouchbar
+    if [[ -f $state/setup-pending ]]; then
+      # Pacman can finish successfully even when its post-transaction DKMS
+      # build failed. Check the installed kernels, including the next boot.
+      kernels=0
+      signatures_required=0
+      if [[ -r /sys/module/module/parameters/sig_enforce && $(</sys/module/module/parameters/sig_enforce) == Y ]] ||
+         { [[ -r /sys/kernel/security/lockdown ]] && grep -Eq '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown; }; then
+        signatures_required=1
+      fi
+      for base in /usr/lib/modules/*/pkgbase; do
+        [[ -f $base ]] || continue
+        release=${base%/pkgbase}
+        for module in t1_cfgsel appletbdrm apple_t1_ncm uvcvideo; do
+          path=$(modinfo -k "${release##*/}" -n "$module" 2>/dev/null || :)
+          if [[ $path != */updates/dkms/* ]] ||
+             { (( signatures_required )) && [[ -z $(modinfo -k "${release##*/}" -F signer "$module" 2>/dev/null) ]]; }; then
+            echo "T1Bridge has no usable $module for ${release##*/}. Check the kernel headers, DKMS build and module signing." >&2
+            if (( new_driver )); then sudo pacman -R --noconfirm -- t1bridge-dkms; fi
+            exit 1
+          fi
+        done
+        (( kernels += 1 ))
+      done
+      (( kernels > 0 )) || { echo "No installed kernel found for T1Bridge." >&2; exit 1; }
+      legacy_rules park
+      link=/etc/systemd/network/49-omarchy-t1.link
+      if [[ ! -e $link && ! -L $link && ! -e /sys/class/net/t1bridge0 ]]; then
+        sudo install -Dm644 "$OMARCHY_PATH/default/hardware/apple/49-omarchy-t1.link" "$link"
+      fi
+      sudo systemctl enable t1-touchbar-hw.service t1-touchid-auth.socket t1bridge-fingerprint.socket
+      sudo omarchy-boot-rebuild
+      sudo rm -- "$state/setup-pending"
+    fi
+
+    if omarchy-hw-match '^MacBookPro14,3$' && [[ -e /sys/bus/acpi/devices/APP7777:00/path &&
+      ! -e /usr/lib/systemd/system-sleep/mbp143-touchbar && ! -L /usr/lib/systemd/system-sleep/mbp143-touchbar ]]; then
+      omarchy-pkg-add omarchy-t1-panel-resume
+    fi
+
+    if ! omarchy-done check apple-t1-renderer; then
+      join_group t1bridge
+      renderer="$config/t1bridge/renderer"
+      if [[ ! -e $renderer && ! -L $renderer ]]; then
+        mkdir -p "$config/t1bridge" "$config/omatouchbar"
+        if [[ ! -e $config/omatouchbar/config.toml && ! -L $config/omatouchbar/config.toml ]]; then
+          # Keep the regular on-screen bar on a new desktop.
+          (set -C; printf '%s\n' 'mode = "bar"' 'hide_system_bar = false' >"$config/omatouchbar/config.toml")
+        fi
+        ln -sT /usr/bin/omatouchbar "$renderer"
+      fi
+      if [[ -d $state ]] && [[ $(systemctl --user is-enabled t1-touchbar.service || :) == "disabled" ]]; then
+        systemctl --user enable t1-touchbar.service
+      fi
+      omarchy-done mark apple-t1-renderer
+    fi
+    ;;
+  touch-id)
+    omarchy-hw-apple-input t1 || exit 0
+    # Keep alternate biometric providers and their enrollments intact.
+    if omarchy-pkg-missing libfprint-t1bridge fprintd-t1bridge; then
+      for path in /usr/lib/libfprint-2.so.2 /usr/bin/fprintd-enroll; do
+        owner=$(pacman -Qqo "$path" 2>/dev/null || :)
+        case $owner in
+          ""|libfprint|libfprint-git|fprintd|libfprint-t1bridge|fprintd-t1bridge) ;;
+          *) echo "Touch ID needs the T1Bridge fingerprint packages. Keeping the installed provider $owner." >&2; exit 1 ;;
+        esac
+      done
+      sudo pacman -S --needed --noconfirm --ask 4 -- libfprint-t1bridge fprintd-t1bridge
+    fi
+    if [[ ! -e /dev/dri/touchbar ]]; then
+      echo "Restart to load T1Bridge, then run omarchy update. If the bridge stays in recovery, see Intel Macs in the manual." >&2
+      exit 1
+    fi
+    # The signed importer discovers ESPs and validates this device's record.
+    # Its root-only destination is private, even from other local users.
+    if ! sudo test -s /var/lib/t1bridge/machine-data/calibration.fscl; then
+      if ! sudo systemctl start t1bridge-import.service; then
+        echo "Touch ID import is pending. Connect this Mac's preserved EFI volume and run omarchy update, or use sudo t1bridge machine-data import --from /absolute/path/to/efi-backup." >&2
+        exit 1
+      fi
+    fi
+    configure_xart_firewall
+    ;;
+  *) exit 2 ;;
+esac

@@ -857,6 +857,7 @@ Item {
     var target = root.nextSelectable(from, delta)
     if (target < 0) return
 
+    if (!cursorActive || selectedIndex !== target) Haptics.play("tick", "launcher")
     cursorActive = true
     selectedIndex = target
     revealCursor()
@@ -1166,6 +1167,7 @@ Item {
   function selectFromPointer(index, item, mouse) {
     if (!pointerGate.moved(item, mouse)) return
     if (!root.rowSelectable(index)) return
+    if (!root.cursorActive || root.selectedIndex !== index) Haptics.play("tick", "launcher")
     root.cursorActive = true
     root.selectedIndex = index
   }

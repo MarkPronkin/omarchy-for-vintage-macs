@@ -1,0 +1,71 @@
+#!/bin/bash
+set -eu
+log=$WORK/calls
+packages=$WORK/packages
+case ${0##*/} in
+  sudo) exec "$@" ;;
+  udevadm) [[ $* == "control --reload" ]] ;;
+  uname) [[ $* == -r ]] && echo 7.2.15-4-omarchy || /usr/bin/uname "$@" ;;
+  pactl) [[ -e $WORK/audio-server && $* == info ]] ;;
+  omarchy-audio-tuning) echo "speaker tuning $*" >> "$log" ;;
+  usermod) echo "group $*" >>"$log" ;;
+  ufw)
+    if [[ $1 == "status" ]]; then
+      if [[ -e $WORK/firewall-active ]]; then echo "Status: active"; else echo "Status: inactive"; fi
+    else
+      echo "$*" > "$WORK/firewall-rule"
+      echo firewall >> "$log"
+    fi ;;
+  ip6tables) [[ -e $WORK/firewall-rule ]] ;;
+  dkms)
+    [[ ! -e $WORK/bad-haptic-module ]] || exit 1
+    echo "applespi-haptics/0.1.0, 7.2.15-test, x86_64: installed" ;;
+  omarchy-boot-rebuild) echo boot >>"$log" ;;
+  modinfo)
+    [[ ! -e $WORK/bad-module ]] || exit 1
+    if [[ $* == *" -F signer "* ]]; then
+      [[ -e $WORK/no-module-signature ]] || echo fixture
+    else
+      echo "/lib/modules/test/updates/dkms/${!#}.ko"
+    fi
+    ;;
+  pacman)
+    action=$1; shift
+    case $action in
+      -Q) [[ ${1:-} != "--" ]] || shift; grep -qxF -- "$1" "$packages" 2>/dev/null ;;
+      -Qqo) exit 1 ;;
+      -S|-R)
+        while [[ $# -gt 0 && $1 == -* ]]; do
+          if [[ $1 == "--ask" ]]; then shift; fi
+          shift
+        done
+        [[ ! -e $WORK/no-package ]] || exit 1
+        for pkg in "$@"; do
+          if [[ $action == "-S" && -f $packages ]]; then
+            case $pkg in
+              applespi-haptics-dkms) sed -i '/^macbook12-spi-driver-dkms$/d' "$packages" ;;
+              macbook12-spi-driver-dkms) sed -i '/^applespi-haptics-dkms$/d' "$packages" ;;
+            esac
+          fi
+          echo "$action $pkg" >>"$log"
+          if [[ $action == "-S" ]]; then echo "$pkg" >>"$packages"; else sed -i "/^$pkg$/d" "$packages"; fi
+        done
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  systemctl)
+    [[ ${1:-} != "--user" ]] || shift
+    case $1 in
+      is-enabled) echo disabled; exit 1 ;;
+      enable) echo "enable ${*:2}" >>"$log" ;;
+      start)
+        [[ $2 == t1bridge-import.service && ! -e $WORK/no-efi ]] || exit 1
+        mkdir -p /var/lib/t1bridge/machine-data
+        echo fixture >/var/lib/t1bridge/machine-data/calibration.fscl
+        echo imported >>"$log"
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+esac

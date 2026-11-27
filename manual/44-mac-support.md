@@ -76,6 +76,8 @@ You can still restore it later via Internet Recovery if you'd like.
 
 For the sake of this part, we'll assume you've already reviewed [Getting Started](02-getting-started.md) and have your USB drive ready. If you don't go ahead and do that now.
 
+**Before erasing a 2016 or 2017 MacBook Pro with a Touch Bar**, back up the internal EFI partition to another drive. Verify that the backup contains this Mac’s nonempty `EFI/APPLE/EMBEDDEDOS/FDRData`. The whole-disk installer stages the Apple boot and calibration files in memory and restores them to the new EFI partition. An interruption between formatting and restoration can lose the in-memory copy. Touch ID needs data from this particular Mac.
+
 #### Disable Secure Boot
 
 It is necessary to disable Apple's Secure Boot in order to boot the bootable USB, as well as the OS. To disable it, perform the following:
@@ -128,17 +130,25 @@ The camera driver hangs the machine if it is loaded when the Mac hibernates, so 
 
 The camera's firmware is downloaded from Apple, so the camera works only once the Mac has been online. The download starts at boot and is retried every 15 minutes while the network is the problem; if Apple's file has changed, it stops and waits for an Omarchy update. If the camera does not appear, `journalctl -u facetimehd-firmware-fetcher` says why, `sudo systemctl restart facetimehd-firmware-fetcher` tries again, and a reboot loads the driver if the download finished but the camera still is not there.
 
-#### Devices with T1 Chip
+#### Touch Bar and Touch ID on T1 Macs
 
-The Apple T1 chip was introduced in late 2016 and used exclusively in the first-generation MacBook Pro models with Touch Bar.
-- MacBook Pro 13-inch (2016, two Thunderbolt 3 ports) – Model: A1706
-- MacBook Pro 13-inch (2016, four Thunderbolt 3 ports) – Model: A1708
-- MacBook Pro 15-inch (2016) – Model: A1707
+The 13-inch **four-port** and 15-inch MacBook Pro models from 2016 and 2017 have T1. Their identifiers are `MacBookPro13,2`, `MacBookPro13,3`, `MacBookPro14,2` and `MacBookPro14,3`.
 
-#### Known Issues
+1. Run **Update → Omarchy** with a network connection. Omarchy installs T1Bridge and selects OmarchyBar (`omatouchbar`) for a new user configuration. An existing renderer or settings file takes precedence.
+2. Restart when the update asks. Run **Update → Omarchy** again to import this Mac’s calibration and finish Touch ID setup. Later updates keep the imported record. The Touch Bar can work while Touch ID is waiting for the record.
+3. Open **Setup → Touch Bar** to choose the function row or the Omarchy bar. The normal desktop bar starts enabled. Use **Setup → Security → Fingerprint** to enroll your finger and choose authentication settings.
 
-- Touch Bar is non-functional
-- Sound is not functioning
+If the update reports missing Apple data, attach the original EFI volume and run the update again. For a saved EFI directory, run `sudo t1bridge machine-data import --from /absolute/path/to/efi-backup`, then update. Run `t1bridge status` to check the bridge. If no same-Mac backup survives, a macOS restore through its first complete boot can regenerate the data. Back up your Linux installation before restoring macOS. A bridge already in recovery requires an attended recovery session. [T1Bridge recovery guide](https://github.com/standardagents/t1bridge/blob/v0.1.12/docs/linux-recovery.md)
+
+An administrator-managed legacy iBridge rule can select a conflicting USB configuration. If the updater names a file, review its changes, back it up, retire the conflicting directives and update again. Omarchy parks recognized, unmodified legacy files alongside their originals with the suffix `.before-t1bridge`. With custom network naming or firewall policies, Touch ID’s xART service needs inbound TCP port 61500 from the bridgeOS link-local peer on the private T1 interface. [T1Bridge Linux integration](https://github.com/standardagents/t1bridge)
+
+#### Trackpad, speakers and display
+
+On a MacBook9,1 or MacBookPro14,3 with a supported Apple SPI trackpad, **Setup → Trackpad Haptics** appears when the driver exposes the actuator to your login. Use it to adjust physical click strength and desktop feedback. Restart after the first driver install so early keyboard input and group access use the new configuration. The haptic driver currently covers Linux 7.2.15 and 7.3.6.
+
+On the 2017 15-inch MacBook Pro with the matching Cirrus CS8409 codec, Omarchy supplies the four-channel speaker tuning and uses the normal wired-headphone route when a plug is connected. Use `omarchy audio tuning on`, `off` or `status`. The bundled codec driver covers Linux 7.2.15. The built-in Apple display with EDID `0610:a030` uses its reported primaries. An explicit monitor color mode or ICC profile takes precedence.
+
+The Alpine Ridge USB 3 fix applies to the matching 2017 15-inch board and controller. The additional sleep drivers depend on a verified kernel, firmware and Intel graphics configuration. See the [hardware support and test matrix](../docs/intel-mac-hardware.md) for those limits.
 
 #### Devices with T2 Chip
 

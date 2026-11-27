@@ -236,6 +236,8 @@
   "setup.keyboard.keybindings": {"icon":"","label":"Keybindings","when":"[[ -f ~/.config/hypr/bindings.lua ]]","action":"omarchy-launch-editor \"$HOME/.config/hypr/bindings.lua\""},
   "setup.keyboard.inputs": {"icon":"","label":"Keyboard Inputs","action":"omarchy-setup-keyboard"},
   "setup.keyboard.input-methods": {"icon":"","label":"Input Methods","action":"omarchy-setup-input"},
+  "setup.touch-bar": {"icon":"󰆽","label":"Touch Bar","when":"omarchy-cmd-present omatouchbar-settings && omarchy-hw-apple-input t1","action":"omarchy-launch-or-focus dev.omatouchbar.Settings 'uwsm-app -- omatouchbar-settings'"},
+  "setup.trackpad-haptics": {"icon":"󰟸","label":"Trackpad Haptics","when":"omarchy-cmd-present trackpad-haptics && omarchy-hw-apple-input trackpad-ready","action":"omarchy-launch-or-focus dev.trackpadhaptics.Settings 'uwsm-app -- trackpad-haptics open'"},
   "setup.input": {"icon":"","label":"Input","when":"[[ -f ~/.config/hypr/input.lua ]]","action":"omarchy-launch-editor \"$HOME/.config/hypr/input.lua\""},
   "setup.region": {"icon":"󰇧","label":"Region"},
   "setup.region.language": {"icon":"","label":"Language","provider":"languages"},

@@ -472,6 +472,12 @@
   "setup.keyboard.input-methods": {
     "label": "Input Methods"
   },
+  "setup.touch-bar": {
+    "label": "Touch Bar"
+  },
+  "setup.trackpad-haptics": {
+    "label": "Trackpad Haptics"
+  },
   "setup.input": {
     "label": "Input"
   },

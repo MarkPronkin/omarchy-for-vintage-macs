@@ -195,6 +195,29 @@ drop_stale_daemon_config() {
   done
 }
 
+# The CS8409 has to change the ALSA profile when the headphone jack changes.
+# Its packaged host performs that routing and exposes the usual tuning sink.
+apple_host=mbp143-open-matched-speakers.service
+if [[ -f /usr/lib/systemd/user/$apple_host ]] && omarchy-hw-apple-input speakers; then
+  case "$action" in
+    on)
+      if (( ! force )) && easyeffects_running; then exit 0; fi
+      if [[ $(systemctl --user is-enabled "$apple_host" 2>/dev/null) == "masked" ]]; then exit 0; fi
+      systemctl --user --now enable "$apple_host" && omarchy-done mark apple-speaker-tuning
+      exit $?
+      ;;
+    off)
+      systemctl --user disable --now "$apple_host" && omarchy-done mark apple-speaker-tuning
+      exit $?
+      ;;
+    status)
+      systemctl --user show "$apple_host" -p UnitFileState -p ActiveState
+      exit $?
+      ;;
+    match) echo /usr/lib/macbookpro-cs8409; exit 0 ;;
+  esac
+fi
+
 case "$action" in
   match)
     tuning_match
@@ -207,7 +230,14 @@ case "$action" in
     # "is a tuning in place", not "where should volume go" -- for the latter see
     # omarchy-audio-output-sink, which follows the current default output.
     tuning_present || exit 1
-    tuned_hardware_sink
+    # An independently hosted tuning using the same sink name has no shipped
+    # match. Use its live link so both the picker and the output switcher can
+    # hide the raw speakers without affecting an unlinked tuning.
+    if ! tuned_hardware_sink; then
+      downstream=$(tuning_downstream_sink)
+      [[ $downstream == alsa_output.* ]] || exit 1
+      printf '%s\n' "$downstream"
+    fi
     ;;
 
   status)

@@ -154,6 +154,16 @@ pass "monitor settings leave monitors.lua alone until something is saved"
 wide_gamut_rules='
 o.shell_quote = function(value) return value end
 o.shell_succeeds = function() return apple end
+local real_open = io.open
+io.open = function(path, ...)
+  if path == "/sys/class/dmi/id/sys_vendor" then
+    return {read = function() return intel_panel and "Apple Inc." or "Test PC" end, close = function() end}
+  end
+  return real_open(path, ...)
+end
+if intel_panel then
+  io.popen = function() return {read = function() return "eDP-1" end, close = function() end} end
+end
 package.loaded["default.hypr.wide-gamut"] = nil
 require("default.hypr.wide-gamut")
 hl.monitor({ output = "", mode = "preferred", scale = "auto" })
@@ -183,4 +193,11 @@ check(applied[4].cm == "srgb", "keeps the cm chosen for every monitor, got " .. 
 run_lua "apple = false $wide_gamut_rules"'
 check(applied[1].cm == nil and applied[2].cm == nil, "changes no rule off Apple Silicon")
 ' || fail "monitors keep sRGB off Apple Silicon"
-pass "monitors get EDID color only on Apple Silicon"
+run_lua "apple = false intel_panel = true $wide_gamut_rules"'
+check(applied[1].output == "eDP-1" and applied[1].cm == "edid", "sets the matching internal panel")
+hl.monitor({ output = "DP-2", scale = 2 })
+check(applied[#applied].cm == nil, "leaves an external display alone")
+hl.monitor({ output = "eDP-1", icc = "/custom.icc" })
+check(applied[#applied].cm == nil and applied[#applied].icc == "/custom.icc", "respects the chosen ICC")
+' || fail "Intel Mac panel color settings"
+pass "EDID color follows the supported Apple displays and preserves an explicit ICC"

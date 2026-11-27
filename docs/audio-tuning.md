@@ -142,6 +142,7 @@ real bugs:
   in the graph, and selecting the physical one would only bypass the tuning. So
   `omarchy-audio-sink-availability` reports it unavailable and
   `omarchy-audio-output-switch` skips it, leaving one speaker entry in the panel.
+  A separate service can use the same convention by publishing the tuning sink as `omarchy_speaker_tuning` and naming its playback stream with that prefix. When no shipped tuning matches, `fronted-sink` uses the filter's linked ALSA sink.
   A WirePlumber smart filter would remove the need for both — it leaves the real
   device as the default output — but on PipeWire 1.6.8 / WirePlumber 0.5.15 the
   graph loads and links correctly as a smart filter and then passes audio through

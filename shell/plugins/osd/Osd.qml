@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -51,6 +52,33 @@ Item {
     ? root.iconWidth + root.gap + root.barWidth + root.gap + root.valueWidth
     : (root.message === "" ? root.iconWidth : root.iconWidth + root.messageGap + root.messageWidth)
 
+  property real displayPercent: -1
+  property real keyboardPercent: -1
+  property real volumePercent: -1
+
+  component RepeatKey: GlobalShortcut {
+    appid: "trackpad-haptics"
+    required property real percent
+    required property bool increasing
+    property real minimum: 0
+    onPressed: {
+      if (percent < 0 || (increasing ? percent < 100 : percent > minimum))
+        Haptics.play("tick", "keys")
+    }
+  }
+
+  Loader {
+    active: Haptics.available
+    sourceComponent: Item {
+      RepeatKey { name: "display-up"; percent: root.displayPercent; increasing: true }
+      RepeatKey { name: "display-down"; percent: root.displayPercent; increasing: false; minimum: 1 }
+      RepeatKey { name: "keyboard-up"; percent: root.keyboardPercent; increasing: true }
+      RepeatKey { name: "keyboard-down"; percent: root.keyboardPercent; increasing: false }
+      RepeatKey { name: "volume-up"; percent: root.volumePercent; increasing: true }
+      RepeatKey { name: "volume-down"; percent: root.volumePercent; increasing: false }
+    }
+  }
+
   function iconFor(name, percent) {
     return OsdModel.iconFor(name, percent)
   }
@@ -59,6 +87,12 @@ Item {
     var next = OsdModel.stateForShow(iconName, rawMessage, rawValue, rawMax, rawProgressText, rawDuration, Commons.I18n.formatNumber)
     // Update before opening so a fresh OSD starts at its new value; only
     // subsequent updates while it remains open animate the progress bar.
+    if (Haptics.available && next.hasProgress) {
+      var percent = 100 * next.value / next.maxValue
+      if (next.iconKey === "brightness" || next.iconKey === "display") displayPercent = percent
+      else if (next.iconKey === "keyboard") keyboardPercent = percent
+      else if (/^volume(-high|-medium|-low|-mute|-muted)?$/.test(next.iconKey)) volumePercent = percent
+    }
     iconKey = next.iconKey
     maxValue = next.maxValue
     hasProgress = next.hasProgress

@@ -200,7 +200,9 @@ enroll() {
   # libfprint-git conflicts with stock libfprint, which --ask 4 replaces in one
   # transaction. A reader on a vendor's TOD fork keeps that fork instead.
   libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)
-  if [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then
+  if [[ $libfprint_owner == "libfprint-t1bridge" ]]; then
+    packages=(libfprint-t1bridge fprintd-t1bridge usbutils)
+  elif [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then
     packages=(fprintd usbutils)
   fi
   if omarchy-pkg-missing "${packages[@]}" >&2; then

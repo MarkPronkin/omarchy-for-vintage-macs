@@ -61,3 +61,9 @@ qmk-hid
 
 # Microsoft Surface
 linux-firmware-marvell
+
+# Built-in SPI haptics and CS8409 speakers on supported Intel Macs
+applespi-haptics-dkms
+trackpad-haptics
+macbookpro-cs8409
+snd-hda-macbookpro-dkms

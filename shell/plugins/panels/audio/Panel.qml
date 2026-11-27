@@ -728,7 +728,9 @@ Panel {
       var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
       root.wheelAccumulator = wheel.remainder
       if (wheel.steps === 0) return
-      var volume = root.setOutputVolume(root.outputVolume + wheel.steps * 0.05)
+      var previous = root.outputVolume
+      var volume = root.setOutputVolume(previous + wheel.steps * 0.05)
+      if (Math.round(volume * 100) !== Math.round(previous * 100)) Haptics.play("tick", "sliders")
       root.showVolumeOsd(volume)
     }
   }
@@ -913,8 +915,9 @@ Panel {
               foreground: root.bar.foreground
               outline: true
 
-              PanelSlider {
+              HapticSlider {
                 id: outputSlider
+                percentScale: 100
                 bar: root.bar
                 anchors.fill: parent
                 anchors.leftMargin: Style.space(6)

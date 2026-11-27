@@ -22,6 +22,7 @@ steps=(
   omarchy-update-boot
   omarchy-update-keyring
   omarchy-update-system-pkgs
+  omarchy-update-apple-input
   omarchy-migrate
   omarchy-restart-shell
   omarchy-hook
@@ -86,6 +87,7 @@ expected_steps() {
     omarchy-update-dev \
     omarchy-update-keyring \
     omarchy-update-system-pkgs \
+    omarchy-update-apple-input \
     omarchy-migrate:--pending \
     ${2-omarchy-restart-shell} \
     omarchy-migrate \

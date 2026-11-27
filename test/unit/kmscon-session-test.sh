@@ -50,6 +50,15 @@ run() {
 }
 left() { compgen -G "$KMSCON_RUN_DIR/kmscon-resume*" >/dev/null; }
 
+OMARCHY_KMSCON_TEXT_FALLBACK=1 run die die
+(( status == 73 )) || fail "a vintage panel must fall back to the VT before the greeter"
+touch "$KMSCON_RUN_DIR/greeter-ready"
+OMARCHY_KMSCON_TEXT_FALLBACK=1 run die die finish
+(( status == 0 )) || fail "a started installer lost its KMS session"
+rm "$KMSCON_RUN_DIR/greeter-ready"
+echo "ok - a vintage Mac falls back after two failures before the greeter"
+
+
 # A relaunch carries the answers to the next run, in the layout and language
 # picked, then they are gone.
 run save finish

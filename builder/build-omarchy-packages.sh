@@ -49,7 +49,7 @@ read -ra packages <<<"${OMARCHY_LOCAL_PACKAGES:-$OMARCHY_SETTINGS_PACKAGE $OMARC
 # even when the checkout's generated pkgver sorts below a published build.
 # Otherwise the later generic cache pruning can silently keep edge instead.
 for pkg in "${packages[@]}"; do
-  rm -f "$offline_mirror_dir/$pkg-"*.pkg.tar.*
+  rm -f "$offline_mirror_dir/$pkg-"[0-9]*.pkg.tar.*
 done
 
 for pkg in "${packages[@]}"; do

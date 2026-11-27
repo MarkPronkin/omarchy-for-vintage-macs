@@ -152,33 +152,27 @@ if [[ -d /omarchy-source && -d /omarchy-pkgs ]]; then
   fi
 fi
 
-if [[ $OMARCHY_ARCH == aarch64 ]]; then
-  channel_pacman_conf=$online_pacman_conf
-  online_pacman_conf=/tmp/pacman-online-aarch64.conf
-  if [[ -d /packages ]]; then
-    # The platform bundle is the [platform] repo for this build. Verify it and
-    # index it before pacman first consults it.
-    if ! (cd /packages && sha256sum --check --strict --quiet SHA256SUMS); then
-      echo "ERROR: package bundle checksum verification failed" >&2
-      exit 1
-    fi
-    bundle_index=/tmp/packages-index
-    rm -rf "$bundle_index"; mkdir -p "$bundle_index"
-    # repo-add writes next to the archives, but /packages is read-only. Index a
-    # symlink farm instead and serve the repo through it.
-    for archive in /packages/*.pkg.tar.*; do
-      [[ $archive == *.sig ]] && continue
-      ln -s "$archive" "$bundle_index/${archive##*/}"
-    done
-    repo-add -q "$bundle_index/platform.db.tar.gz" "$bundle_index"/*.pkg.tar.* 2>/dev/null || \
-      repo-add "$bundle_index/platform.db.tar.gz" "$bundle_index"/*.pkg.tar.*
-    sed "s|^Server = file:///packages$|Server = file://$bundle_index|" "$channel_pacman_conf" > "$online_pacman_conf"
+channel_pacman_conf=$online_pacman_conf
+if [[ -d /packages ]]; then
+  (cd /packages && sha256sum --check --strict --quiet SHA256SUMS)
+  bundle_index=/tmp/packages-index
+  mkdir -p "$bundle_index"
+  for archive in /packages/*.pkg.tar.*; do
+    [[ $archive == *.sig ]] || ln -s "$archive" "$bundle_index/"
+  done
+  repo-add -q "$bundle_index/platform.db.tar.gz" "$bundle_index"/*.pkg.tar.*
+  online_pacman_conf=/tmp/pacman-online-platform.conf
+  if grep -Fqx '[platform]' "$channel_pacman_conf"; then
+    sed "s|^Server = file:///packages$|Server = file://$bundle_index|" "$channel_pacman_conf" >"$online_pacman_conf"
   else
-    # No bundle, so no [platform] repo: pacman refuses a repo it cannot sync.
-    awk '/^\[platform\]$/ { skip = 1; next } /^\[/ { skip = 0 } !skip' \
-      "$channel_pacman_conf" > "$online_pacman_conf"
+    awk '/^\[omarchy\]$/ { print "[platform]\nSigLevel = Optional TrustAll\nServer = file:///tmp/packages-index\n" } {print}' "$channel_pacman_conf" >"$online_pacman_conf"
   fi
+elif [[ $OMARCHY_ARCH == aarch64 ]]; then
+  online_pacman_conf=/tmp/pacman-online-aarch64.conf
+  awk '/^\[platform\]$/ {skip=1;next} /^\[/ {skip=0} !skip' "$channel_pacman_conf" >"$online_pacman_conf"
+fi
 
+if [[ $OMARCHY_ARCH == aarch64 ]]; then
   # The container image arrives pointed at Arch Linux ARM's own mirrors. Its
   # packages come from the same place the ISO's do: Omarchy's mirror of them.
   channel_core_server "$online_pacman_conf" >/etc/pacman.d/mirrorlist || exit 1
@@ -203,6 +197,16 @@ else
   # reaches through its Include.
   core_server=$(channel_core_server "$online_pacman_conf") || exit 1
   sed -i "1i $core_server" /etc/pacman.d/mirrorlist
+  # A local-source bundle can cache the channel's signed packages and sync
+  # databases. Keep this build-only mirror out of the installed system.
+  if [[ -d /packages/mirror ]]; then
+    sed -i '1i Server = file:///packages/mirror/$repo' /etc/pacman.d/mirrorlist
+    sed -i '/^\[options\]$/a DisableDownloadTimeout' /etc/pacman.conf
+    sed -e '/^\[options\]$/a DisableDownloadTimeout' \
+      -e '/^\[\(core\|extra\|multilib\|omarchy\)\]$/a Server = file:///packages/mirror/$repo' \
+      "$online_pacman_conf" >/tmp/pacman-online-cached.conf
+    online_pacman_conf=/tmp/pacman-online-cached.conf
+  fi
   pacman --noconfirm -Sy archlinux-keyring
   # Full upgrade, not just -Sy: the pinned container can fall behind the mirror
   # it installs from. A plain -Sy install is then a partial upgrade — new packages
@@ -438,8 +442,23 @@ if [[ -d /omarchy-source && -d /omarchy-pkgs ]]; then
   # --keep-pkg-cache builds) before the mirror, and a stale copy from an
   # earlier build fails the checksum against the mirror's fresh db.
   for local_package_name in "${local_packages[@]}"; do
-    rm -f /var/cache/pacman/pkg/"$local_package_name"-*.pkg.tar.zst{,.sig}
+    rm -f /var/cache/pacman/pkg/"$local_package_name"-[0-9]*.pkg.tar.zst{,.sig}
   done
+
+  # Hardware packages can depend on the runtime by name. Resolve those
+  # dependencies against the exact archives that were built above, including
+  # when the channel carries a higher revision of the same runtime.
+  local_repo=/tmp/local-source-packages
+  mkdir -p "$local_repo"
+  for local_package_name in "${local_packages[@]}"; do
+    ln -s "$offline_mirror_dir/$local_package_name"-[0-9]*.pkg.tar.* "$local_repo/"
+  done
+  repo-add -q "$local_repo/local-source.db.tar.gz" "$local_repo"/*.pkg.tar.*
+  awk 'BEGIN {added=0} /^\[(platform|omarchy)\]$/ && !added {
+    print "[local-source]\nSigLevel = Optional TrustedOnly\nServer = file:///tmp/local-source-packages\n"
+    added=1
+  } {print}' "$online_pacman_conf" >/tmp/pacman-online-local.conf
+  online_pacman_conf=/tmp/pacman-online-local.conf
 
   # Every board this image installs boots like the x86_64 machines: the
   # installer reads the Limine template, and the target needs the initramfs

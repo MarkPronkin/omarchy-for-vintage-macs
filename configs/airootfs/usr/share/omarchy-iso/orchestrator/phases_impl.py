@@ -55,7 +55,7 @@ from pathlib import Path
 
 from . import archinstall_adapter as arch
 from .command import capture, capture_identifier, require_text
-from .context import InstallContext, hw_platform, iso_kernel
+from .context import InstallContext, hw_platform, is_apple_t2_hardware, iso_kernel
 from .free_space import (
     execute_free_space_plan,
     free_space_plan,
@@ -2115,7 +2115,7 @@ def _boot_loader(ctx: InstallContext) -> str:
             and any(not p.name.endswith(".sig") for p in OFFLINE_MIRROR.glob(f"{SYSTEMD_BOOT_STACK}-[0-9]*.pkg.tar.*"))
             and arch.has_uefi()
             and "linux-t2" not in kernels
-            and not _is_apple_t2_hardware()
+            and not is_apple_t2_hardware()
         ):
             loader = "systemd-boot"
         if isinstance(state, dict):
@@ -3836,20 +3836,6 @@ def _prebuilt_uki_keymap_stale(target: Path, record: str = "prebuilt-uki.keymap"
     return chosen if chosen != baked else ""
 
 
-def _is_apple_t2_hardware() -> bool:
-    """Only Apple T2 Macs need the linux-t2 kernel. Everywhere else its
-    mkinitcpio preset is dropped, so the boot step does not build and register
-    an initramfs and a UKI for a second kernel."""
-    try:
-        result = subprocess.run(
-            ["dmidecode", "-s", "system-manufacturer"],
-            capture_output=True, text=True, check=True
-        )
-        return "apple" in result.stdout.strip().lower()
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return False
-
-
 INITRAMFS_MODULES_CONF = "zz-omarchy-kernel-modules.conf"
 
 
@@ -3927,7 +3913,7 @@ def _remove_prebuilt_initramfs(ctx: InstallContext) -> None:
 
 def _skip_unused_t2_preset(ctx: InstallContext) -> None:
     selected_kernels = ctx.user_configuration.get("kernels") or []
-    if "linux-t2" not in selected_kernels and not _is_apple_t2_hardware():
+    if "linux-t2" not in selected_kernels and not is_apple_t2_hardware():
         for preset in ("linux-t2.preset",):
             path = ctx.target / "etc" / "mkinitcpio.d" / preset
             if path.exists():

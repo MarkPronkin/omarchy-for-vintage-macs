@@ -24,9 +24,9 @@ terminal-border: "0"
 # and bottom edges, which gui_list.c takes off before it counts rows. Both
 # show on every screen the logo fits.
 + boot_menu {
-    left = 50%-150
+    left = 50%-200
     top = 65%
-    width = 300
+    width = 400
     height = 84
     item_font = "Terminus 2x Bold 32"
     selected_item_font = "Terminus 2x Bold 32"

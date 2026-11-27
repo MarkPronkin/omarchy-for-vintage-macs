@@ -51,7 +51,7 @@ class SystemdBootInstallTest(unittest.TestCase):
             mock.patch.object(phases, "OFFLINE_MIRROR", self.mirror),
             mock.patch.object(phases.platform, "machine", return_value="x86_64"),
             mock.patch.object(phases.arch, "has_uefi", lambda: self.has_uefi, create=True),
-            mock.patch.object(phases, "_is_apple_t2_hardware", lambda: self.apple),
+            mock.patch.object(phases, "is_apple_t2_hardware", lambda: self.apple),
             mock.patch.object(phases.subprocess, "run", self.record),
             mock.patch.dict(phases.os.environ, {}, clear=False),
         ):
@@ -197,7 +197,7 @@ class SystemdBootInstallTest(unittest.TestCase):
         self.write("etc/kernel/cmdline", CMDLINE + "\n")
         self.ctx.state["boot_fallback"] = False
         with mock.patch.object(phases, "_drop_initramfs_modules_the_kernel_lacks"), \
-                mock.patch.object(phases, "_is_apple_t2_hardware", return_value=False):
+                mock.patch.object(phases, "is_apple_t2_hardware", return_value=False):
             phases.finalize_boot(self.ctx)
         self.assertIn(
             ["arch-chroot", str(self.root), "env", "OMARCHY_BOOT_ESP=/boot",
@@ -210,7 +210,7 @@ class SystemdBootInstallTest(unittest.TestCase):
         self.write("etc/kernel/cmdline", CMDLINE + "\n")
         self.ctx.omarchy_install["boot"] = {"esp_mount": "/efi"}
         with mock.patch.object(phases, "_drop_initramfs_modules_the_kernel_lacks"), \
-                mock.patch.object(phases, "_is_apple_t2_hardware", return_value=False):
+                mock.patch.object(phases, "is_apple_t2_hardware", return_value=False):
             phases.finalize_boot(self.ctx)
         self.assertTrue(any("OMARCHY_BOOT_ESP=/efi" in command for command in self.commands))
         self.assertFalse(any("limine" in " ".join(command) for command in self.commands))

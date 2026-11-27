@@ -1,8 +1,7 @@
 """Unit tests for the boot menus: what they offer and how they look.
 
-The x86_64 menus offer Install and nothing else, in GRUB (UEFI, and an ISO
-file booted through loopback.cfg) and in syslinux (BIOS), and boot it without
-a key. They read keys through the firmware, which does not drive every
+The x86_64 GRUB menus offer the default installer and a text fallback.
+The syslinux (BIOS) menu offers the default installer. Both boot without a key. They read keys through the firmware, which does not drive every
 keyboard, so the installer asks whether to install or try Omarchy. The GRUB
 theme refers only to files builder/boot-menu-theme.sh
 makes and fonts grub.cfg loads, and its entries keep enough contrast for a
@@ -53,13 +52,13 @@ def contrast(a, b):
 
 
 class MenuEntries(unittest.TestCase):
-    def test_uefi_menu_offers_install_only(self):
+    def test_uefi_menu_offers_text_fallback(self):
         config = configured("grub.cfg", "x86_64")
         # The device-tree entry is inside `if grub_cpu == arm64`.
-        self.assertEqual([e for e in entries(config) if "device tree" not in e], ["Install"])
+        self.assertEqual([e for e in entries(config) if "device tree" not in e], ["Install", "Text installer (T)"])
 
-    def test_iso_file_menu_offers_install_only(self):
-        self.assertEqual(entries(configured("loopback.cfg", "x86_64")), ["Install"])
+    def test_iso_file_menu_offers_text_fallback(self):
+        self.assertEqual(entries(configured("loopback.cfg", "x86_64")), ["Install", "Text installer (T)"])
 
     def test_grub_boots_install_without_a_key(self):
         # A wired Apple Magic Keyboard reaches no firmware menu: a menu that
@@ -69,8 +68,12 @@ class MenuEntries(unittest.TestCase):
                 with self.subTest(cfg=name, arch=arch):
                     config = configured(name, arch)
                     self.assertRegex(config, r"(?m)^default=archlinux$")
-                    self.assertRegex(config, r"(?m)^timeout=0$")
-                    self.assertRegex(config, r"(?m)^timeout_style=hidden$")
+                    timeout = re.findall(r"(?m)^(?:set )?timeout=(\d+)$", config)[-1]
+                    style = re.findall(r"(?m)^(?:set )?timeout_style=(\w+)$", config)[-1]
+                    self.assertEqual((timeout, style), ("6", "menu") if arch == "x86_64" else ("0", "hidden"))
+                    if arch == "x86_64":
+                        self.assertIn("--hotkey=t", config)
+                        self.assertIn("omarchy.text=1", config)
                     self.assertNotIn("omarchy.try", config)
 
     def test_aarch64_keeps_its_own_entries(self):

@@ -27,7 +27,7 @@ KMSCON_RESUME=$KMSCON_RUN_DIR/kmscon-resume
 KMSCON_ENDED=$KMSCON_RUN_DIR/kmscon-ended
 
 kmscon_session() {
-  local language=$1 keymap start_language
+  local language=$1 keymap start_language early_failures=0
   shift
   mkdir -p "$KMSCON_RUN_DIR"
   chmod 700 "$KMSCON_RUN_DIR"
@@ -48,6 +48,11 @@ kmscon_session() {
       # again; answers taken back are lost with the run that held them, and
       # the installer starts over. The pause keeps a kmscon that cannot start
       # from spinning.
+      # A vintage panel can have an unusable DRM device. After two failures
+      # before the very first frame, let tty1 draw the same wizard directly.
+      if [[ ${OMARCHY_KMSCON_TEXT_FALLBACK:-0} == 1 && ! -e ${OMARCHY_GREETER_READY_FILE:-$KMSCON_RUN_DIR/greeter-ready} && ! -e $KMSCON_RESUME ]]; then
+        (( ++early_failures >= 2 )) && return 73
+      fi
       echo "kmscon ended before the installer did; starting it again." >&2
       sleep "${KMSCON_RETRY_PAUSE:-1}"
       continue

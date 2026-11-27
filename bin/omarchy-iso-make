@@ -46,7 +46,7 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --package-dir)
-    # aarch64 packages that take precedence over the repositories: a kernel
+    # Local packages that take precedence over the repositories: a kernel
     # under test, or anything pinned to a version proven on the hardware. The
     # directory must carry a SHA256SUMS covering every archive.
     PACKAGE_DIR="${2:-}"
@@ -115,6 +115,10 @@ while [[ $# -gt 0 ]]; do
     OMARCHY_FAST_COMPRESSION=1
     shift
     ;;
+  --stable)
+    OMARCHY_MIRROR=stable
+    shift
+    ;;
   --edge)
     OMARCHY_ISO_REF=edge
     OMARCHY_MIRROR=edge
@@ -127,7 +131,7 @@ while [[ $# -gt 0 ]]; do
       echo "Error: --local-source requires two args: <omarchy-checkout> <pkgs-checkout>" >&2
       exit 1
     fi
-    OMARCHY_MIRROR=edge
+    : "${OMARCHY_MIRROR:=edge}"
     OMARCHY_ISO_REF=local
     shift 3
     ;;
@@ -157,7 +161,7 @@ while [[ $# -gt 0 ]]; do
     ;;
   *)
     echo "Unknown option: $1"
-    echo "Usage: $0 [--oem [--oem-config FILE] [--oem-script FILE]...] [--preset CODE] [--no-cache] [--keep-pkg-cache] [--no-boot-offer] [--debug] [--fast] [--edge] [--dev|--rc] [--local-source <omarchy-checkout> <pkgs-checkout> [--rehearsal]]"
+    echo "Usage: $0 [--oem [--oem-config FILE] [--oem-script FILE]...] [--preset CODE] [--no-cache] [--keep-pkg-cache] [--no-boot-offer] [--debug] [--fast] [--stable|--edge] [--dev|--rc] [--local-source <omarchy-checkout> <pkgs-checkout> [--rehearsal]] [--package-dir DIR]"
     echo "       $0 --arch aarch64|--snapdragon [--fast] [--edge|--rc] [--package-dir DIR] [--dev-ssh <pubkey>] [--local-source <omarchy-checkout> <pkgs-checkout>] [...]"
     exit 1
     ;;
@@ -187,6 +191,10 @@ if [[ -n $LOCAL_OMARCHY_PATH ]]; then
   [[ -d $LOCAL_PKGS_PATH ]]    || { echo "Error: pkgs checkout not found at $LOCAL_PKGS_PATH" >&2; exit 1; }
   LOCAL_OMARCHY_PATH=$(realpath "$LOCAL_OMARCHY_PATH")
   LOCAL_PKGS_PATH=$(realpath "$LOCAL_PKGS_PATH")
+  if [[ $OMARCHY_MIRROR == stable ]]; then
+    : "${OMARCHY_RUNTIME_PACKAGE:=omarchy}"
+    : "${OMARCHY_SETTINGS_PACKAGE:=omarchy-settings}"
+  fi
 fi
 
 # A preset answers what the installer would ask: language, keyboard (a label
@@ -234,19 +242,19 @@ fi
 CONTAINER_IMAGE=docker.io/archlinux/archlinux@sha256:a1cd6a460b8c8d2c9e9482d7853b7acab4888f448a7914fdc676ce037ff0a5dc
 CONTAINER_PLATFORM_ARGS=()
 OMARCHY_KERNEL=linux-omarchy
-if [[ $OMARCHY_ARCH == aarch64 ]]; then
-  if [[ -n $PACKAGE_DIR ]]; then
-    [[ -d $PACKAGE_DIR ]] || { echo "Error: package directory not found at $PACKAGE_DIR" >&2; exit 1; }
-    PACKAGE_DIR=$(realpath "$PACKAGE_DIR")
-    if [[ ! -f $PACKAGE_DIR/SHA256SUMS ]]; then
-      echo "Error: $PACKAGE_DIR must contain SHA256SUMS" >&2
-      exit 1
-    fi
-    if ! (cd "$PACKAGE_DIR" && sha256sum --check --strict --quiet SHA256SUMS); then
-      echo "Error: package bundle checksum verification failed in $PACKAGE_DIR" >&2
-      exit 1
-    fi
+if [[ -n $PACKAGE_DIR ]]; then
+  [[ -d $PACKAGE_DIR ]] || { echo "Error: package directory not found at $PACKAGE_DIR" >&2; exit 1; }
+  PACKAGE_DIR=$(realpath "$PACKAGE_DIR")
+  if [[ ! -f $PACKAGE_DIR/SHA256SUMS ]]; then
+    echo "Error: $PACKAGE_DIR must contain SHA256SUMS" >&2
+    exit 1
   fi
+  if ! (cd "$PACKAGE_DIR" && sha256sum --check --strict --quiet SHA256SUMS); then
+    echo "Error: package bundle checksum verification failed in $PACKAGE_DIR" >&2
+    exit 1
+  fi
+fi
+if [[ $OMARCHY_ARCH == aarch64 ]]; then
   if [[ -n $N1X_DEV_SSH_KEY ]]; then
     [[ -f $N1X_DEV_SSH_KEY ]] || { echo "Error: SSH public key not found at $N1X_DEV_SSH_KEY" >&2; exit 1; }
     N1X_DEV_SSH_KEY=$(realpath "$N1X_DEV_SSH_KEY")
@@ -261,8 +269,8 @@ if [[ $OMARCHY_ARCH == aarch64 ]]; then
   # anonymous pulls, which failed the aarch64 jobs with 429s.
   CONTAINER_IMAGE=ghcr.io/menci/archlinuxarm@sha256:3e1074c407fc1a57c2a2117af6920c96a7cc906fa6f1f2da8a4a7fd3aa2c2f4e
   CONTAINER_PLATFORM_ARGS=(--platform linux/arm64)
-elif [[ -n $PACKAGE_DIR || -n $N1X_DEV_SSH_KEY ]]; then
-  echo "Error: --package-dir and --dev-ssh are only valid with --arch aarch64" >&2
+elif [[ -n $N1X_DEV_SSH_KEY ]]; then
+  echo "Error: --dev-ssh is only valid with --arch aarch64" >&2
   exit 1
 fi
 
@@ -337,6 +345,12 @@ DOCKER_ARGS=(
   -v "$BUILD_ROOT/builder:/builder:ro"
   -v "$BUILD_ROOT/configs:/configs:ro"
 )
+
+# Some VPN-backed build hosts provide mirror access only through their host
+# network. Keep Docker's default network unless explicitly requested.
+if [[ -n ${OMARCHY_BUILD_NETWORK:-} ]]; then
+  DOCKER_ARGS+=(--network "$OMARCHY_BUILD_NETWORK")
+fi
 
 if [[ -n $LOCAL_OMARCHY_PATH ]]; then
   DOCKER_ARGS+=(

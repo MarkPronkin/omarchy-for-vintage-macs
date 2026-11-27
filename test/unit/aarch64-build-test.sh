@@ -289,7 +289,7 @@ make_refuses() { # expected message, then arguments
 make_refuses 'package directory not found' --arch aarch64 --rc --package-dir /nonexistent
 make_refuses 'package directory not found' --arch aarch64 --edge --package-dir /nonexistent
 make_refuses 'Unknown option: --kernel' --arch aarch64 --edge --kernel linux-aarch64
-make_refuses 'only valid with --arch aarch64' --package-dir /tmp
+make_refuses 'must contain SHA256SUMS' --package-dir "$fixture"
 make_refuses 'Unknown option: --platform' --arch aarch64 --platform n1x --edge
 
 # The live UKI that carries the Snapdragon laptops' device trees, since their

@@ -34,6 +34,23 @@ if grep -qw 'omarchy.n1x_recovery=1' /proc/cmdline; then
   exit 0
 fi
 
+# Restore a readable brightness if firmware handed over a dark panel. Only
+# touch live backlights on the two ported Macs. Never lower a brighter one.
+vintage_panel=0
+case $(cat /sys/class/dmi/id/product_name 2>/dev/null || :) in
+  MacBookPro13,2|MacBookPro14,3)
+    vintage_panel=1
+    if [[ ${OMARCHY_KMSCON:-} != 1 ]]; then
+      for backlight in /sys/class/backlight/*; do
+        [[ -w $backlight/brightness && -r $backlight/max_brightness ]] || continue
+        floor=$(( ($(<"$backlight/max_brightness") + 1) / 2 ))
+        if (( $(<"$backlight/brightness") < floor )); then
+          echo "$floor" >"$backlight/brightness" || true
+        fi
+      done
+    fi ;;
+esac
+
 # shellcheck disable=SC2155 # kept: under set -e, a split would end the install on a failed read
 export OMARCHY_MIRROR="$(cat /root/omarchy_mirror)"
 if [[ -f /root/omarchy_iso_ref ]]; then
@@ -102,6 +119,23 @@ if [[ -n ${OMARCHY_KMSCON_SHELL:-} && -n ${OMARCHY_KMSCON_ENDED:-} ]]; then
   trap 'printf "%s\n" "$?" >"$OMARCHY_KMSCON_ENDED"' EXIT
   trap 'trap - EXIT HUP TERM; kill -HUP $$' HUP TERM
 fi
+run_text_configurator() {
+  local width height font rows cols
+  set_tokyo_night_colors
+  # Keep at least 96 columns and 32 rows on the actual firmware mode.
+  IFS=, read -r width height </sys/class/graphics/fb0/virtual_size || { width=0; height=0; }
+  font=ter-v16b
+  if ((width >= 1536 && height >= 1024)); then font=ter-v32b; fi
+  setfont -C /dev/tty1 "$font" || true
+  unset COLUMNS LINES
+  if read -r rows cols < <(stty size </dev/tty1) && (( cols < 96 || rows < 32 )); then
+    mkdir -p /run/omarchy-iso
+    printf 'Omarchy\n' >/run/omarchy-iso/compact-logo
+    export OMARCHY_ISO_LOGO=/run/omarchy-iso/compact-logo
+  fi
+  ./configurator
+}
+
 if [[ -f /usr/share/omarchy-iso/oem-install ]]; then
   signal_greeter_ready
   export OMARCHY_UI_INTERACTIVE=no
@@ -116,6 +150,9 @@ elif [[ ${OMARCHY_KMSCON:-} != 1 || -n ${OMARCHY_KMSCON_SHELL:-} ]] && /usr/loca
   [[ ${OMARCHY_KMSCON:-} == 1 ]] || set_tokyo_night_colors
   echo "Autoinstall configuration found on cidata drive; skipping the configurator."
   export OMARCHY_UI_INTERACTIVE=no
+elif grep -qw 'omarchy.text=1' /proc/cmdline; then
+  # The firmware framebuffer stays usable even if kmscon cannot modeset.
+  run_text_configurator
 elif [[ ${OMARCHY_KMSCON:-} == 1 ]]; then
   ./configurator && status=0 || status=$?
   ((status == 0)) || exit "$status"
@@ -138,9 +175,14 @@ else
 
   # Before any language is picked, the one an ISO presets (presets/<code>.json).
   language=$(jq -r '.language // empty' /usr/share/omarchy-iso/preset.json 2>/dev/null || true)
-  kmscon_session "$language" /bin/bash -c "$(kmscon_command)" _ /root/.automated_script.sh
-  # The installer ran to its end in kmscon.
-  exit 0
+  if OMARCHY_KMSCON_TEXT_FALLBACK=$vintage_panel kmscon_session "$language" /bin/bash -c "$(kmscon_command)" _ /root/.automated_script.sh; then
+    exit 0
+  else
+    status=$?
+    (( status == 73 )) || exit "$status"
+  fi
+  unset OMARCHY_KMSCON_SUPERVISOR OMARCHY_KMSCON_ENDED
+  run_text_configurator
 fi
 
 # Deferred-provisioning installs skip the celebration/reboot prompt and reboot on

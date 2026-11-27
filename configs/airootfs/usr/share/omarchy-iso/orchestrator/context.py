@@ -280,6 +280,10 @@ def _default_kernel(pci_devices: Path = Path("/sys/bus/pci/devices"), platform_k
     platform_kernel = iso_kernel() if platform_kernel is None else platform_kernel
     if platform_kernel:
         return platform_kernel
+    return "linux-t2" if is_apple_t2_hardware(pci_devices) else "linux-omarchy"
+
+
+def is_apple_t2_hardware(pci_devices: Path = Path("/sys/bus/pci/devices")) -> bool:
     for device in pci_devices.glob("*"):
         try:
             vendor = (device / "vendor").read_text().strip().lower()
@@ -287,8 +291,8 @@ def _default_kernel(pci_devices: Path = Path("/sys/bus/pci/devices"), platform_k
         except OSError:
             continue
         if vendor == "0x106b" and device_id in {"0x1801", "0x1802"}:
-            return "linux-t2"
-    return "linux-omarchy"
+            return True
+    return False
 
 
 def _default_omarchy_install(user_configuration: dict) -> dict[str, Any]:

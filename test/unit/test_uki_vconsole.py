@@ -244,7 +244,7 @@ class InstallTest(unittest.TestCase):
         with mock.patch.object(phases_impl.subprocess, "run", run), \
              mock.patch.object(phases_impl, "arch", types.SimpleNamespace(has_uefi=lambda: True)), \
              mock.patch.object(phases_impl, "info", lambda *_: None), \
-             mock.patch.object(phases_impl, "_is_apple_t2_hardware", lambda: False):
+             mock.patch.object(phases_impl, "is_apple_t2_hardware", lambda: False):
             phases_impl.finalize_limine_boot(ctx)
         return ran, hashed
 

@@ -305,6 +305,10 @@ def prepare_live(ctx: InstallContext) -> None:
             if saved is not None:
                 ctx.state["apple_efi_backup"] = (disk, saved)
                 info("› preserved Apple T1 firmware from the target disk")
+            if Path("/sys/bus/acpi/devices/APP7777:00").exists() and (
+                saved is None or not (saved / "FDRData").is_file() or (saved / "FDRData").stat().st_size == 0
+            ):
+                info("› No T1 calibration was staged from this disk. After installation, connect power and open Update → Omarchy for Apple firmware recovery.")
             info(f"› cleaning up holders on install disk: {disk}")
             with _time_step("LIVE.cleanup_disk"):
                 result = capture(["omarchy-iso-cleanup-disk", disk])

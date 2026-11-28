@@ -53,11 +53,12 @@
  static unsigned int fnmode = 1;
  module_param(fnmode, uint, 0644);
  MODULE_PARM_DESC(fnmode, "Mode of Fn key on Apple keyboards (0 = disabled, [1] = fkeyslast, 2 = fkeysfirst)");
-@@ -403,6 +435,20 @@
+@@ -403,6 +435,21 @@
  
  	bool				want_tp_info_cmd;
  	bool				want_mt_init_cmd;
 +	bool				is_macbook9;
++	bool				pulse_only;
 +	bool				want_actuator_desc;
 +	bool				actuator_ready;
 +	u8				pending_click_strength;
@@ -74,17 +75,20 @@
  	bool				want_cl_led_on;
  	bool				have_cl_led_on;
  	unsigned int			want_bl_level;
-@@ -678,6 +724,9 @@
+@@ -678,6 +725,12 @@
  
  	spin_lock_init(&applespi->cmd_msg_lock);
  	init_waitqueue_head(&applespi->drain_complete);
 +	mutex_init(&applespi->profile_lock);
 +	init_completion(&applespi->profile_done);
 +	applespi->is_macbook9 = dmi_match(DMI_PRODUCT_NAME, "MacBook9,1");
++	/* The 13-inch pad can advertise the one-shot output report independently
++	 * of the feature report used to adjust physical click strength. */
++	applespi->pulse_only = dmi_match(DMI_PRODUCT_NAME, "MacBookPro13,2");
  
  	return 0;
  }
-@@ -756,6 +805,14 @@
+@@ -756,6 +809,14 @@
  	}
  }
  
@@ -99,7 +103,7 @@
  static int applespi_send_cmd_msg(struct applespi_data *applespi)
  {
  	u16 crc;
-@@ -845,6 +902,47 @@
+@@ -845,6 +906,47 @@
  		else
  			message->bl_command.const2 = cpu_to_le16(0x0001);
  
@@ -147,7 +151,7 @@
  	/* everything's up-to-date */
  	} else {
  		return 0;
-@@ -882,10 +980,132 @@
+@@ -882,10 +984,135 @@
  	return 0;
  }
  
@@ -230,6 +234,9 @@
 +	struct applespi_data *applespi = dev_get_drvdata(dev);
 +	int i, ret;
 +
++	if (applespi->pulse_only)
++		return -EOPNOTSUPP;
++
 +	for (i = 0; i < ARRAY_SIZE(press_profiles); i++)
 +		if (sysfs_streq(buf, press_profiles[i].name))
 +			break;
@@ -275,12 +282,12 @@
 +	applespi->profile_next = PROFILE_IDLE;
 +	applespi->pending_click_strength = 0;
 +	applespi->want_actuator_desc = dmi_match(DMI_PRODUCT_NAME, "MacBookPro14,3") ||
-+				       applespi->is_macbook9;
++				       applespi->is_macbook9 || applespi->pulse_only;
 +
  	if (is_resume)
  		applespi->want_mt_init_cmd = true;
  	else
-@@ -1338,6 +1558,22 @@
+@@ -1338,6 +1565,22 @@
  {
  	if (packet->device == PACKET_DEV_INFO &&
  	    le16_to_cpu(message->type) == 0x1020) {
@@ -292,7 +299,7 @@
 +				      !memcmp(message->data, actuator_descriptor_macbook9, length));
 +			guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
 +			applespi->actuator_ready = match;
-+			if (match)
++			if (match && !applespi->pulse_only)
 +				applespi->profile_next = PROFILE_GET;
 +			dev_info(&applespi->spi->dev, "haptic actuator descriptor %s\n",
 +				 match ? "matched" : "unrecognized");
@@ -303,11 +310,11 @@
  		/*
  		 * We're not allowed to sleep here, but registering an input
  		 * device can sleep.
-@@ -1347,6 +1583,31 @@
+@@ -1347,6 +1590,31 @@
  		return;
  	}
  
-+	if (packet->device == PACKET_DEV_ACTUATOR &&
++	if (!applespi->pulse_only && packet->device == PACKET_DEV_ACTUATOR &&
 +	    (le16_to_cpu(message->type) == 0x2232 || le16_to_cpu(message->type) == 0x2252)) {
 +		guard(spinlock_irqsave)(&applespi->cmd_msg_lock);
 +		if (message->counter != applespi->profile_counter)
@@ -335,7 +342,7 @@
  	if (le16_to_cpu(message->length) != 0x0000) {
  		dev_warn_ratelimited(&applespi->spi->dev,
  				     "Received unexpected write response: length=%x\n",
-@@ -1354,6 +1615,13 @@
+@@ -1354,6 +1622,13 @@
  		return;
  	}
  
@@ -349,7 +356,7 @@
  	if (packet->device == PACKET_DEV_TPAD &&
  	    le16_to_cpu(message->type) == 0x0252 &&
  	    le16_to_cpu(message->rsp_buf_len) == 0x0002)
-@@ -1914,9 +2182,17 @@
+@@ -1914,9 +2189,17 @@
  	.poweroff_late	= pm_sleep_ptr(applespi_poweroff_late),
  };
  

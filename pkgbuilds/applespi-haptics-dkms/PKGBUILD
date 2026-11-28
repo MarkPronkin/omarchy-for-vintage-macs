@@ -1,5 +1,5 @@
 pkgname=applespi-haptics-dkms
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='Apple SPI keyboard and trackpad driver with verified actuator profiles'
 arch=('x86_64')
@@ -12,8 +12,8 @@ source=("$_linux/applespi.c" "$_linux/applespi.h" "$_linux/applespi_trace.h" 'ap
 sha256sums=('8c56a8c96c71b433a4d75c3fca64e42135030f1a586120adf3a32027a4729af8'
             'c4e26519ce6e7f8fe194832780e5f575ea0c6ae673d05651a6135a863cb8a52e'
             '3a9b92cb905dcbfa131b58ac8e9b5cb8c481cfe0943aec9d78999df0a3a61130'
-            '30e2e9b9f290e74f9830b927851cf3343fbae7ae3d2b561e6217640c4bb637db'
-            '46319aae821376d8203e42a18a63fe623631890df61bf0c771a0cab803d0fd26')
+            '9b3cec776c19aec1af6a53c90a12399d06564d79980a9e4460f48b0a3d52b4a9'
+            '7d4c8a210aa1c33ea9dde825dd9529f72d8d1657cd697354bbfbec9024657bf8')
 
 prepare() {
   mkdir -p driver

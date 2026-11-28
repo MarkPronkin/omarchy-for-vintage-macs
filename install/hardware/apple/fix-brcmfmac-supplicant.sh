@@ -42,6 +42,8 @@ options brcmfmac feature_disable=0x82000
 EOF
 fi
 
+python /usr/share/omarchy/default/hardware/apple/bcm43602-board.py
+
 # The 13-inch board needs its discrete radio front-end selected again after a chip reset.
 if omarchy-hw-apple-input bcm43602 && [[ -f /usr/lib/modules/7.2.15-4-omarchy/pkgbase ]]; then
   omarchy-pkg-add macbookpro13-wifi-dkms

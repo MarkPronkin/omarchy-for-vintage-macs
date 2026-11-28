@@ -1,0 +1,40 @@
+pkgname=macbookpro13-wifi-dkms
+pkgver=1
+pkgrel=1
+pkgdesc='BCM43602 radio front-end initialization for the 2016 13-inch Touch Bar MacBook Pro'
+arch=('x86_64')
+url='https://lore.kernel.org/linux-wireless/20261101172011.1591620-1-dolph-in@yandex.ru/'
+license=('ISC' 'GPL-2.0-only')
+depends=('dkms')
+conflicts=('macbookpro14-sleep-dkms' 'brcmfmac-awdl-dkms')
+_kernel=https://kernel.googlesource.com/pub/scm/linux/kernel/git/stable/linux-stable/+archive/refs/tags/v7.2.15/drivers
+_omarchy=https://raw.githubusercontent.com/omacom/omarchy-pkgs/b571666ae77da6f1ce3eaff71130056bc8882896/pkgbuilds/linux-omarchy
+source=("linux-7.2.15-brcm80211.tar.gz::$_kernel/net/wireless/broadcom/brcm80211.tar.gz"
+        "$_omarchy/0680-wifi-brcmfmac-pcie-ignore-missing-d3-ack-without-wowl.patch"
+        "$_omarchy/0681-wifi-brcmfmac-report-port-authorized-for-4-way-hs-offload.patch"
+        'bcm43602-fem.patch' 'dkms.conf')
+noextract=('linux-7.2.15-brcm80211.tar.gz')
+sha256sums=('SKIP'
+            '560a84bbf02acf823748e0b149ed9c29f7dab6ac301e4d2cb0d874732a33e85a'
+            'd6ff289e506774b71ed079f1b93de30474dd01b265e20c19e71837099677e681'
+            'ac9dec7616ca6fcb648eae2badf75d435bcc78441708a8637a49f55178c83592' '6997b9df4ceb8517403005c38a87a07e6b2fb811b701364f5248522bede39638')
+
+prepare() {
+  mkdir -p brcm80211
+  cd brcm80211
+  bsdtar -xf "$srcdir/linux-7.2.15-brcm80211.tar.gz"
+  # Gitiles varies the archive timestamps. Verify the canonical tree before patching.
+  local digest
+  digest=$(tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w -cf - . | sha256sum)
+  [[ ${digest%% *} == c8baeee0c397421ec6eb822457d72b582a0ec86b960dbde738270e0d4b5396c6 ]] || return 1
+  local patch
+  for patch in "$srcdir"/068{0,1}-*.patch "$srcdir/bcm43602-fem.patch"; do
+    patch --fuzz=0 -Np6 < "$patch" || return 1
+  done
+}
+
+package() {
+  local dst="$pkgdir/usr/src/macbookpro13-wifi-$pkgver"
+  install -Dm644 dkms.conf -t "$dst"
+  cp -r brcm80211 "$dst/"
+}

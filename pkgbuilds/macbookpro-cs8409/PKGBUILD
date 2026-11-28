@@ -1,6 +1,6 @@
 pkgname=macbookpro-cs8409
 pkgver=1
-pkgrel=3
+pkgrel=4
 pkgdesc='Four-channel CS8409 speaker routing for the 2016 13-inch and 2017 15-inch MacBook Pro'
 url='https://github.com/MarkPronkin/omarchy-for-vintage-macs'
 arch=('x86_64')
@@ -12,7 +12,7 @@ sha256sums=('22be2643893cd50db176efe02cbae1d94826f94bcfed9b23dfcaa93cff025b75'
             'c8413d8aff5193b711941abdeaf251b250d65adfb28c8648d3671f4b8fbd027a'
             '35e391cd3c0e84a8883bd122b1ecceca8d9d2d0cd914838a37a7c9aaee42a9d8'
             '61c3f137e8f2caf9b250728a89c9d2510274613421beb93a2dd48b7e38c55df4'
-            '57ccb901be19a2d91240ab5e5b3fc17c8601063f748d1f3c9e6847f5c12b25e8'
+            'f887bbeec997e7dfc7c341f6beb10523b2a193c1e9f2842ebd1351bbacd08d5f'
             'd0426dbe3b20a3b01f52aa7a774cf0ff1b7d1216f6bca57b103e90da92bccdc0')
 
 build() {

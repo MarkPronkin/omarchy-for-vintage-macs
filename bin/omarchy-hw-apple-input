@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # omarchy:summary=Detect the Intel Mac hardware supported by Omarchy's input drivers
-# omarchy:args=<t1|trackpad|trackpad-ready|speakers|alpine-ridge|sleep>
+# omarchy:args=<t1|trackpad|trackpad-ready|speakers|bcm43602|alpine-ridge|sleep>
 # omarchy:hidden=true
 
 # Playback readiness follows the player's active backend, including user profiles.
@@ -36,8 +36,15 @@ case ${1:-} in
         [[ -d $sys/bus/spi/devices/spi-APP000D:00 || -d $sys/bus/acpi/devices/APP000D:00 ]] && exit 0 ;;
     esac
     ;;
+  bcm43602)
+    [[ $model == "MacBookPro13,2" ]] || exit 1
+    for dev in "$sys"/bus/pci/devices/*; do
+      [[ -r $dev/subsystem_device && $(<"$dev/vendor") == 0x14e4 && $(<"$dev/device") == 0x43ba &&
+        $(<"$dev/subsystem_vendor") == 0x106b && $(<"$dev/subsystem_device") == 0x0157 ]] && exit 0
+    done
+    ;;
   alpine-ridge)
-    [[ $model == "MacBookPro14,3" ]] || exit 1
+    [[ $model == "MacBookPro13,2" || $model == "MacBookPro14,3" ]] || exit 1
     for pci in "$sys"/bus/pci/drivers/xhci_hcd/*:*; do
       [[ -r $pci/vendor && -r $pci/device && $(<"$pci/vendor") == "0x8086" &&
         $(<"$pci/device") == "0x15d4" ]] && exit 0

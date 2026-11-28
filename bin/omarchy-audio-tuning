@@ -211,8 +211,17 @@ if [[ -f /usr/lib/systemd/user/$apple_host ]] && omarchy-hw-apple-input speakers
       exit $?
       ;;
     status)
-      systemctl --user show "$apple_host" -p UnitFileState -p ActiveState
-      exit $?
+      systemctl --user show "$apple_host" -p UnitFileState -p ActiveState || exit 1
+      default=$(pactl get-default-sink) || exit 1
+      downstream=$(tuning_downstream_sink)
+      echo "Default output: $default"
+      if [[ $downstream == alsa_output.*.analog-surround-40 ]]; then
+        echo "Speaker filter output: $downstream"
+        if [[ $default == "$sink_name" ]]; then echo "Default playback uses the Apple speaker tuning."; fi
+      else
+        echo "The speaker filter has no four-channel output link."
+      fi
+      exit 0
       ;;
     match) echo /usr/lib/macbookpro-cs8409; exit 0 ;;
   esac

@@ -1,0 +1,60 @@
+#!/bin/bash
+
+# omarchy:summary=Offer Apple-signed T1 recovery on a Mac with an erased internal EFI partition
+# omarchy:hidden=true
+# omarchy:requires-sudo=true
+
+set -euo pipefail
+[[ -t 0 && -t 1 ]] || exit 0
+omarchy-hw-match '^MacBookPro1[34],[23]$' && omarchy-hw-apple-input t1 || exit 0
+
+# The installed system can already have imported its own record. In that
+# case a sensor or renderer problem must never trigger firmware replacement.
+sudo test ! -s /var/lib/t1bridge/machine-data/calibration.fscl || exit 0
+root=$(findmnt --evaluate -nro SOURCE -T /)
+root=${root%%\[*}
+parents=$(lsblk -snrpo PATH "$root") || exit 1
+esp=
+for mount in /boot /efi /boot/efi; do
+  src=$(findmnt --evaluate -nro SOURCE -t vfat -M "$mount") || continue
+  [[ $(lsblk -dnro PARTTYPE "$src") == c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]] || continue
+  parent=$(lsblk -dnpo PKNAME "$src")
+  [[ -n $parent && $(lsblk -dnro RM "$parent") == 0 && $(lsblk -dnro TRAN "$parent") != usb ]] || continue
+  grep -Fxq "$parent" <<< "$parents" || continue
+  # Preserve partial records too. Let the signed importer validate readable copies.
+  if sudo test -d "$mount/EFI/APPLE/EMBEDDEDOS" &&
+    sudo find "$mount/EFI/APPLE/EMBEDDEDOS" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+    exit 0
+  fi
+  [[ -z $esp ]] || { echo "Multiple internal EFI mounts found. See t1-revive status."; exit 1; }
+  esp=$src
+done
+[[ -n $esp ]] || { echo "T1 recovery needs the installed system's internal EFI partition mounted."; exit 1; }
+
+# Other Apple devices can have the same recovery USB ID. Only offer the
+# operation for a unique built-in device, as reported by its physical port.
+candidates=()
+for dev in /sys/bus/usb/devices/*; do
+  [[ -r $dev/idVendor && $(<"$dev/idVendor") == 05ac ]] || continue
+  case $(<"$dev/idProduct") in 1281|8600) candidates+=("$dev") ;; esac
+done
+if (( ${#candidates[@]} != 1 )) || [[ ! -r ${candidates[0]}/removable || $(<"${candidates[0]}/removable") != fixed ]]; then
+  echo "The internal T1 could not be identified on USB. Disconnect external Apple devices, shut down fully and check t1bridge status after startup."
+  exit 1
+fi
+echo "This Mac's EFI partition is missing its T1 firmware and factory data."
+if ! omarchy-power-present; then
+  echo "Connect power and run System Update again to recover the T1."
+  exit 1
+fi
+if ! gum confirm --default=false 'Recover Touch Bar and Touch ID firmware from Apple for this Mac now?'; then
+  echo "T1 recovery deferred."
+  exit 0
+fi
+omarchy-pkg-add t1-revive
+# Keep upstream's confirmation before provisioning and again before writing
+# the selected ESP, even when other tools on the machine use different defaults.
+revive=(env "T1R_ESP_DEV=$esp" T1R_NO_CONFIRM=0 T1R_DEMO=0 /usr/bin/t1-revive)
+sudo "${revive[@]}" preflight
+sudo systemd-inhibit --what=sleep --mode=block --why='Apple T1 firmware recovery' "${revive[@]}" regenerate
+echo "Apple T1 recovery completed. System Update will now check the fingerprint data."

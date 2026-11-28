@@ -68,6 +68,8 @@ trackpad-haptics
 macbookpro-cs8409
 snd-hda-macbookpro-dkms
 macbookpro14-sleep-dkms
+macbookpro13-wifi-dkms
+t1-revive
 omarchy-t1-panel-resume
 t1bridge
 t1bridge-dkms

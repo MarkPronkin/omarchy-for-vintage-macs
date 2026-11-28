@@ -35,6 +35,9 @@ fi
 if omarchy-hw-apple-input t1; then
   # Keep the strip independent of the fingerprint stack and of EFI import.
   if omarchy-setup-apple-input t1; then
+    if [[ ${OMARCHY_T1_RECOVERY_INTERACTIVE:-0} == 1 && ${OMARCHY_UPDATE_UNATTENDED:-0} != 1 ]]; then
+      omarchy-setup-apple-t1-recovery || status=1
+    fi
     omarchy-setup-apple-input touch-id || status=1
   else
     status=1

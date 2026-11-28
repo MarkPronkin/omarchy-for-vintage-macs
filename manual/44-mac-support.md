@@ -78,6 +78,9 @@ For the sake of this part, we'll assume you've already reviewed [Getting Started
 
 **Before erasing a 2016 or 2017 MacBook Pro with a Touch Bar**, back up the internal EFI partition to another drive. Verify that the backup contains this Mac’s nonempty `EFI/APPLE/EMBEDDEDOS/FDRData`. The whole-disk installer stages the Apple boot and calibration files in memory and restores them to the new EFI partition. An interruption between formatting and restoration can lose the in-memory copy. Touch ID needs data from this particular Mac.
 
+If an earlier install erased those files, connect the charger and open **Update → Omarchy** after installing. When the update finds a single built-in T1 and an empty firmware directory on the internal EFI partition, it offers to recover this Mac’s firmware from Apple. The recovery tool checks its prerequisites and asks again before writing the EFI partition. Keep the lid open and the network connected. Once the bridge starts, use **Setup → Security → Fingerprint** to enroll your own finger. If the T1 stays absent from USB after a full shutdown, the update cannot communicate with the controller. [Recovery tool and tested models](https://github.com/niconistal/t1-revive)
+
+
 #### Disable Secure Boot
 
 It is necessary to disable Apple's Secure Boot in order to boot the bootable USB, as well as the OS. To disable it, perform the following:
@@ -148,7 +151,7 @@ On a MacBook9,1 or MacBookPro14,3 with a supported Apple SPI trackpad, **Setup �
 
 On the 2017 15-inch MacBook Pro with the matching Cirrus CS8409 codec, Omarchy supplies the four-channel speaker tuning and uses the normal wired-headphone route when a plug is connected. Use `omarchy audio tuning on`, `off` or `status`. The bundled codec driver covers Linux 7.2.15. The built-in Apple display with EDID `0610:a030` uses its reported primaries. An explicit monitor color mode or ICC profile takes precedence.
 
-The Alpine Ridge USB 3 fix applies to the matching 2017 15-inch board and controller. The additional sleep drivers depend on a verified kernel, firmware and Intel graphics configuration. See the [hardware support and test matrix](../docs/intel-mac-hardware.md) for those limits.
+On MacBookPro13,2 and MacBookPro14,3, the installer keeps matching Alpine Ridge USB 3 controllers awake for hotplug. The 13-inch board also gets the BCM43602 radio front-end fix when the wireless card reports Apple subsystem 106b:0157 and the installed kernel is Omarchy 7.2.15-4. The additional sleep drivers depend on a verified kernel, firmware and Intel graphics configuration. See the [hardware support and test matrix](../docs/intel-mac-hardware.md) for those limits.
 
 #### Devices with T2 Chip
 

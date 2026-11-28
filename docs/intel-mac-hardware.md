@@ -9,7 +9,7 @@ Omarchy’s x86 hardware pass configures the detected input, audio and USB hardw
 | MacBookPro13,2 with Apple SPI `APP000D` | The driver reads the actuator descriptor and enables one-shot desktop feedback on a recognized report format. Physical click strength stays at the factory setting. | The settings app reports device readiness. |
 | CS8409 `1013:8409`, Apple subsystem `106b:3900`, MacBookPro14,3 | Codec resume fix and four-channel speaker tuning | Packaged driver for 7.2.15. Existing provider and higher-priority user units take precedence. |
 | Connected internal eDP panel, EDID manufacturer/product `0610:a030` | Hyprland EDID color management | Connector discovered at runtime. Monitor preferences take precedence. |
-| MacBookPro14,3 and Alpine Ridge xHCI `8086:15d4` | Keep this controller available for SuperSpeed hotplug | Existing udev policy at the managed path takes precedence. |
+| MacBookPro13,2 or MacBookPro14,3 with Alpine Ridge xHCI `8086:15d4` | Keep this controller available for SuperSpeed hotplug | Existing udev policy at the managed path takes precedence. |
 | MacBookPro14,3, EFI `529.140.2.0.0`, kernel `7.2.15-4-omarchy`, verified GMUX runtime interface, Alpine Ridge NHI and Apple BCM43602 | Matched Thunderbolt, Wi-Fi, EC wake and suspend policy | An explicit boot sleep mode and existing manually managed stack take precedence. |
 | MacBookPro14,3 and the T1 ASOC firmware path | Restore panel power and acknowledge active brightness on wake | Retains an existing legacy panel hook. |
 

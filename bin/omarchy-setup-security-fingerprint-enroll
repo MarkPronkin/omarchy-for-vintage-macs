@@ -202,6 +202,7 @@ enroll() {
   libfprint_owner=$(pacman -Qqo /usr/lib/libfprint-2.so.2 2>/dev/null || true)
   if [[ $libfprint_owner == "libfprint-t1bridge" ]]; then
     packages=(libfprint-t1bridge fprintd-t1bridge usbutils)
+    omarchy-setup-apple-input touch-id >&2 || fail no-reader
   elif [[ -n $libfprint_owner && $libfprint_owner != "libfprint" && $libfprint_owner != "libfprint-git" ]]; then
     packages=(fprintd usbutils)
   fi

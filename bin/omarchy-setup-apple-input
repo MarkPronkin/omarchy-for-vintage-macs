@@ -284,6 +284,7 @@ case ${1:-} in
     fi
 
     if [[ $1 == t1-system ]]; then
+      omarchy-pkg-add t1-revive
       install_t1_fingerprint_packages
     else
       setup_t1_renderer
@@ -296,14 +297,23 @@ case ${1:-} in
   touch-id)
     omarchy-hw-apple-input t1 || exit 0
     install_t1_fingerprint_packages
-    if [[ ! -e /dev/dri/touchbar ]]; then
-      echo "Restart to load T1Bridge, then run omarchy update. If the bridge stays in recovery, see Intel Macs in the manual." >&2
+    # Fingerprint authentication uses the bridgeOS USB function independently of DRM.
+    ready=0
+    for dev in /sys/bus/usb/devices/*; do
+      if [[ -r $dev/bConfigurationValue && $(<"$dev/idVendor") == 05ac &&
+        $(<"$dev/idProduct") == 8600 && $(<"$dev/bConfigurationValue") == 2 ]]; then
+        ready=1
+        break
+      fi
+    done
+    if (( ! ready )); then
+      echo "Touch ID is waiting for the T1 to start bridgeOS in USB configuration 2. See t1bridge status." >&2
       exit 1
     fi
     # The signed importer discovers ESPs and validates this device's record.
     # Its root-only destination is private, even from other local users.
     if ! sudo test -s /var/lib/t1bridge/machine-data/calibration.fscl; then
-      if ! sudo systemctl start t1bridge-import.service; then
+      if ! sudo systemctl start t1bridge-import.service || ! sudo test -s /var/lib/t1bridge/machine-data/calibration.fscl; then
         echo "Touch ID import is pending. Connect this Mac's preserved EFI volume and run omarchy update, or use sudo t1bridge machine-data import --from /absolute/path/to/efi-backup." >&2
         exit 1
       fi

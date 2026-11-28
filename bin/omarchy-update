@@ -54,6 +54,10 @@ cleanup_update() {
 }
 
 if [[ -z ${OMARCHY_UPDATE_LOGGED:-} ]]; then
+  # script(1) gives even a scheduled update a PTY. Only offer a firmware
+  # interaction when the original invocation came from an attended terminal.
+  export OMARCHY_T1_RECOVERY_INTERACTIVE=0
+  if [[ -t 0 && -t 1 && ${1:-} != "-y" ]]; then export OMARCHY_T1_RECOVERY_INTERACTIVE=1; fi
   # Keep an untrapped shell as the PTY session leader. If script disappears,
   # its hangup must reach the foreground prompt, not wait on our signal traps.
   # script uses SHELL to interpret this Bash command; restore the caller's
@@ -108,7 +112,7 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
   # them, so everything below waits on this finishing. An upgrade that stopped
   # takes the update with it rather than migrating against what is still on disk.
   omarchy-update-system-pkgs
-  omarchy-update-apple-input || echo "Apple hardware setup is incomplete. Run omarchy update to retry." >&2
+  omarchy-update-apple-input || echo "Apple hardware setup is incomplete. See the device messages above." >&2
 
   # Migrations call the shell over IPC, so give them one running current code.
   if omarchy-migrate --pending >/dev/null; then

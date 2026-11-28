@@ -99,12 +99,15 @@ if update; then fail "unsigned T1 drivers accepted on a signature-enforcing kern
 rm "$work/no-module-signature"
 if update; then fail "a bridge awaiting reboot counted as provisioned"; fi
 [[ $(readlink "$work/home/.config/t1bridge/renderer") == /usr/bin/omatouchbar ]] || fail "default renderer missing"
-touch "$work/dev/touchbar" "$work/no-efi"
+# The normal bridge can expose the sensor even with a dark or missing display.
+echo 2 > "$usb/bConfigurationValue"
+touch "$work/no-efi"
 if update; then fail "a failed importer counted as successful"; fi
 [[ ! -e $work/bridge/machine-data/calibration.fscl ]] || fail "failed import created calibration"
 rm "$work/no-efi"
 update
-grep -q '^imported$' "$work/calls" || fail "firmware import did not retry"
+grep -q '^imported$' "$work/calls" || fail "firmware import did not retry without the DRM device"
+touch "$work/dev/touchbar"
 : >"$work/calls"
 rm "$work/home/.config/t1bridge/renderer"
 echo 'mode = "function"' >"$work/home/.config/omatouchbar/config.toml"

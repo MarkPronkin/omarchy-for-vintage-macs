@@ -1,6 +1,6 @@
 pkgname=macbookpro13-wifi-dkms
 pkgver=1
-pkgrel=1
+pkgrel=2
 pkgdesc='BCM43602 radio front-end initialization for the 2016 13-inch Touch Bar MacBook Pro'
 arch=('x86_64')
 url='https://lore.kernel.org/linux-wireless/20261101172011.1591620-1-dolph-in@yandex.ru/'
@@ -12,12 +12,14 @@ _omarchy=https://raw.githubusercontent.com/omacom/omarchy-pkgs/b571666ae77da6f1c
 source=("linux-7.2.15-brcm80211.tar.gz::$_kernel/net/wireless/broadcom/brcm80211.tar.gz"
         "$_omarchy/0680-wifi-brcmfmac-pcie-ignore-missing-d3-ack-without-wowl.patch"
         "$_omarchy/0681-wifi-brcmfmac-report-port-authorized-for-4-way-hs-offload.patch"
-        'bcm43602-fem.patch' 'dkms.conf')
+        'bcm43602-fem.patch' 'dkms.conf' 'Makefile')
 noextract=('linux-7.2.15-brcm80211.tar.gz')
 sha256sums=('SKIP'
             '560a84bbf02acf823748e0b149ed9c29f7dab6ac301e4d2cb0d874732a33e85a'
             'd6ff289e506774b71ed079f1b93de30474dd01b265e20c19e71837099677e681'
-            'ac9dec7616ca6fcb648eae2badf75d435bcc78441708a8637a49f55178c83592' '6997b9df4ceb8517403005c38a87a07e6b2fb811b701364f5248522bede39638')
+            'ac9dec7616ca6fcb648eae2badf75d435bcc78441708a8637a49f55178c83592'
+            '6f5a91e799d748fea40b10d67bb70075e66cefb54e4902f164263e8f581927da'
+            '400e1965d23c95741c42c19b8322ac85f888f610d8e9ee7929f31195c8314c48')
 
 prepare() {
   mkdir -p brcm80211
@@ -35,6 +37,6 @@ prepare() {
 
 package() {
   local dst="$pkgdir/usr/src/macbookpro13-wifi-$pkgver"
-  install -Dm644 dkms.conf -t "$dst"
+  install -Dm644 dkms.conf Makefile -t "$dst"
   cp -r brcm80211 "$dst/"
 }

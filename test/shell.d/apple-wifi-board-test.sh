@@ -25,6 +25,7 @@ echo 'WIRELESS_REGDOM="RU"' >"$work/conf/wireless-regdom"
 run
 grep -qx 'regrev=1' "$board"
 grep -qx 'ccode=RU' "$board"
+grep -qx 'swctrlmap_2g=0x02020202,0x01010101,0x02020202,0x00000000,0x000000ff' "$board"
 address=$(grep '^macaddr=02:' "$board")
 original=$(sha256sum "$board")
 run
@@ -50,7 +51,16 @@ echo 0x0173 >"$pci/subsystem_device"
 run
 [[ ! -e $board ]]
 echo MacBookPro14,3 >"$dmi/product_name"
+white="$firmware/brcmfmac43602-pcie.Apple Inc.-MacBookPro14,3.txt"
 echo 0x0157 >"$pci/subsystem_device"
 run
+[[ ! -e $board && ! -e $white ]]
+if OMARCHY_SYS_ROOT="$work/sys" "$ROOT/bin/omarchy-hw-apple-input" bcm43602; then fail "mismatched board accepted"; fi
+echo 0x0173 >"$pci/subsystem_device"
+OMARCHY_SYS_ROOT="$work/sys" "$ROOT/bin/omarchy-hw-apple-input" bcm43602
+run
 [[ ! -e $board ]]
+grep -qx 'swctrlmap_2g=0x08080808,0x04010401,0x08080808,0x00000000,0x000000ff' "$white"
+grep -qx 'swctrlmap_5g=0x08080808,0x04010401,0x08080808,0x00000000,0x000000ff' "$white"
+grep -qx 'ccode=DE' "$white"
 pass "board identity, stable per-radio addressing, configured country and firmware overrides"

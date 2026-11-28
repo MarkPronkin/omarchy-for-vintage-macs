@@ -45,7 +45,8 @@ fi
 python /usr/share/omarchy/default/hardware/apple/bcm43602-board.py
 
 # The 13-inch board needs its discrete radio front-end selected again after a chip reset.
-if omarchy-hw-apple-input bcm43602 && [[ -f /usr/lib/modules/7.2.15-4-omarchy/pkgbase ]]; then
+if omarchy-hw-match '^MacBookPro13,2$' && omarchy-hw-apple-input bcm43602 &&
+  [[ -f /usr/lib/modules/7.2.15-4-omarchy/pkgbase ]]; then
   omarchy-pkg-add macbookpro13-wifi-dkms
   if ! dkms status -m macbookpro13-wifi -k 7.2.15-4-omarchy | grep -q ': installed'; then
     dkms install -m macbookpro13-wifi -v 1 -k 7.2.15-4-omarchy

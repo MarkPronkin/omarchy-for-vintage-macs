@@ -51,10 +51,14 @@ case ${1:-} in
     esac
     ;;
   bcm43602)
-    [[ $model == "MacBookPro13,2" ]] || exit 1
+    case $model in
+      MacBookPro13,2) subsystem=0x0157 ;;
+      MacBookPro14,3) subsystem=0x0173 ;;
+      *) exit 1 ;;
+    esac
     for dev in "$sys"/bus/pci/devices/*; do
       [[ -r $dev/subsystem_device && $(<"$dev/vendor") == 0x14e4 && $(<"$dev/device") == 0x43ba &&
-        $(<"$dev/subsystem_vendor") == 0x106b && $(<"$dev/subsystem_device") == 0x0157 ]] && exit 0
+        $(<"$dev/subsystem_vendor") == 0x106b && $(<"$dev/subsystem_device") == "$subsystem" ]] && exit 0
     done
     ;;
   alpine-ridge)

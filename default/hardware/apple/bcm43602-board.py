@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Prepare the brcmfmac board file for Apple's 106b:0157 radio on MacBookPro13,2."""
+"""Generate model-specific brcmfmac board settings on supported Intel Macs."""
 
 import hashlib
 import os
@@ -9,7 +9,12 @@ import tempfile
 
 FIRMWARE = Path("/usr/lib/firmware")
 BASE = "brcmfmac43602-pcie"
-BOARD = BASE + ".Apple Inc.-MacBookPro13,2.txt"
+# Match the DMI model and Apple PCI subsystem before selecting the RF switches.
+SWITCH_MAP_5G = "0x08080808,0x04010401,0x08080808,0x00000000,0x000000ff"
+BOARDS = {
+    "MacBookPro13,2": ("0x0157", "0x02020202,0x01010101,0x02020202,0x00000000,0x000000ff"),
+    "MacBookPro14,3": ("0x0173", SWITCH_MAP_5G),
+}
 HEADER = "# Omarchy BCM43602 board configuration "
 TEMPLATE = """sromrev=11
 boardrev=0x1421
@@ -27,8 +32,8 @@ boardflags=0x10401001
 boardflags2=0x00000002
 boardflags3=0xc0000303
 femctrl=2
-swctrlmap_2g=0x02020202,0x01010101,0x02020202,0x00000000,0x000000ff
-swctrlmap_5g=0x08080808,0x04010401,0x08080808,0x00000000,0x000000ff
+swctrlmap_2g={switch_map_2g}
+swctrlmap_5g={switch_map_5g}
 """
 
 
@@ -55,12 +60,13 @@ def address_for(pci):
     return (b"\x02" + digest[:5]).hex(":")
 
 
-def install(pci, regdom_file=Path("/etc/conf.d/wireless-regdom")):
-    target = FIRMWARE / "brcm" / BOARD
+def install(pci, model, regdom_file=Path("/etc/conf.d/wireless-regdom")):
+    board = f"{BASE}.Apple Inc.-{model}.txt"
+    target = FIRMWARE / "brcm" / board
     # Respect existing firmware overrides, including compressed or symlinked files.
     for root in (FIRMWARE / "updates" / os.uname().release, FIRMWARE / "updates",
                  FIRMWARE / os.uname().release, FIRMWARE):
-        for name in (BOARD, BASE + ".txt"):
+        for name in (board, BASE + ".txt"):
             for extension in ("", ".zst", ".xz"):
                 other = root / "brcm" / (name + extension)
                 if (other != target or other.is_symlink()) and os.path.lexists(other):
@@ -76,7 +82,10 @@ def install(pci, regdom_file=Path("/etc/conf.d/wireless-regdom")):
     country = codes[-1] if codes else "00"
     # The BCM43602 firmware's RU/0 table offers only legacy 2.4 GHz rates.
     revision = {"RU": 1, "00": 245}.get(country, 0)
-    body = TEMPLATE.format(address=address_for(pci), country=country, revision=revision).encode()
+    body = TEMPLATE.format(
+        address=address_for(pci), country=country, revision=revision,
+        switch_map_2g=BOARDS[model][1], switch_map_5g=SWITCH_MAP_5G,
+    ).encode()
     data = (HEADER + hashlib.sha256(body).hexdigest() + "\n").encode() + body
     if old == data:
         return
@@ -96,17 +105,18 @@ def install(pci, regdom_file=Path("/etc/conf.d/wireless-regdom")):
                 os.replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
-    print("Prepared the MacBookPro13,2 Wi-Fi board settings for the next driver load.")
+    print(f"Prepared the {model} Wi-Fi board settings for the next driver load.")
 
 
 def main(sysfs=Path("/sys")):
     dmi = sysfs / "class/dmi/id"
-    if read(dmi / "sys_vendor") != "Apple Inc." or read(dmi / "product_name") != "MacBookPro13,2":
+    model = read(dmi / "product_name")
+    if read(dmi / "sys_vendor") != "Apple Inc." or model not in BOARDS:
         return
     for dev in (sysfs / "bus/pci/devices").glob("*"):
         ids = [read(dev / field) for field in ("vendor", "device", "subsystem_vendor", "subsystem_device")]
-        if ids == ["0x14e4", "0x43ba", "0x106b", "0x0157"]:
-            install(dev)
+        if ids == ["0x14e4", "0x43ba", "0x106b", BOARDS[model][0]]:
+            install(dev, model)
             return
 
 

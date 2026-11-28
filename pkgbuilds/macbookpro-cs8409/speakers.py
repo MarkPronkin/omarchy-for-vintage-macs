@@ -346,7 +346,8 @@ def main():
     else:
         graph = matched_graph(json.loads(PROFILE.read_text()), limiter)
     def config(target):
-        return json.dumps(client_config(target, SINK, DESCRIPTION, graph), allow_nan=False)
+        # PipeWire truncates very long config lines. The coefficient tables exceed 64 KiB.
+        return json.dumps(client_config(target, SINK, DESCRIPTION, graph), indent=2, allow_nan=False)
     if args.print_config:
         print(config(args.print_config))
     else:

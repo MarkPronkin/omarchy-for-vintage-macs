@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # omarchy:summary=Detect the Intel Mac hardware supported by Omarchy's input drivers
-# omarchy:args=<t1|trackpad|trackpad-ready|speakers|bcm43602|alpine-ridge|sleep>
+# omarchy:args=<t1|t1-usb|trackpad|trackpad-ready|speakers|bcm43602|alpine-ridge|sleep>
 # omarchy:hidden=true
 
 # Playback readiness follows the player's active backend, including user profiles.
@@ -28,6 +28,20 @@ case ${1:-} in
     case $model in
       MacBookPro1[34],[23]) [[ -d $sys/bus/acpi/devices/APP7777:00 ]] && exit 0 ;;
     esac
+    ;;
+  t1-usb)
+    # Recovery USB IDs can also belong to external Apple devices. Device
+    # selection and the fixed-port check belong to the recovery tool.
+    state=absent
+    for dev in "$sys"/bus/usb/devices/*; do
+      [[ -r $dev/idVendor && -r $dev/idProduct && $(<"$dev/idVendor") == 05ac ]] || continue
+      case $(<"$dev/idProduct") in
+        8600|1281) echo present; exit 0 ;;
+        1227) state=dfu ;;
+      esac
+    done
+    echo "$state"
+    exit 0
     ;;
   trackpad)
     # The SPI driver checks the actuator descriptor before enabling playback.

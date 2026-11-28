@@ -115,6 +115,16 @@ update
 [[ ! -e $work/home/.config/t1bridge/renderer && ! -s $work/calls ]] || fail "repeat update reset a preference or re-provisioned hardware"
 pass "T1-only update, failed DKMS, deferred EFI, retry and repeat after opt-out"
 
+mkdir -p "$sys/bus/acpi/devices/APP7777:00"
+echo 1227 >"$usb/idProduct"
+[[ $(update) == *"DFU mode"* ]] || fail "DFU device was treated as a ready bridge"
+rm "$usb/idProduct"
+[[ $(update) == *"T1 is absent from USB"* ]] || fail "absent bridge failed the system update"
+echo 8600 >"$usb/idProduct"
+[[ $(run omarchy-hw-apple-input t1-usb) == present ]] || fail "bridge reappearance was missed"
+rmdir "$sys/bus/acpi/devices/APP7777:00"
+pass "deferred Touch ID setup for absent and DFU devices retries on reappearance"
+
 echo MacBookPro14,3 >"$model"
 rm -f "$work/home/.local/state/omarchy/done/apple-t1-renderer"
 ln -s /opt/custom "$work/home/.config/t1bridge/renderer"

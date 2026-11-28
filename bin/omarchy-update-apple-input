@@ -38,10 +38,21 @@ fi
 if omarchy-hw-apple-input t1; then
   # Keep the strip independent of the fingerprint stack and of EFI import.
   if omarchy-setup-apple-input t1; then
-    if [[ ${OMARCHY_T1_RECOVERY_INTERACTIVE:-0} == 1 && ${OMARCHY_UPDATE_UNATTENDED:-0} != 1 ]]; then
-      omarchy-setup-apple-t1-recovery || status=1
-    fi
-    omarchy-setup-apple-input touch-id || status=1
+    case $(omarchy-hw-apple-input t1-usb) in
+      present)
+        if [[ ${OMARCHY_T1_RECOVERY_INTERACTIVE:-0} == 1 && ${OMARCHY_UPDATE_UNATTENDED:-0} != 1 ]]; then
+          omarchy-setup-apple-t1-recovery || status=1
+        fi
+        omarchy-setup-apple-input touch-id || status=1
+        ;;
+      absent)
+        echo "Touch Bar and Touch ID setup deferred. The T1 is absent from USB. Shut down, reset the SMC and run System Update again. See https://support.apple.com/en-us/102605."
+        ;;
+      dfu)
+        echo "Touch Bar and Touch ID setup deferred. An Apple device is in DFU mode. Disconnect external Apple devices and check t1-revive status before recovery."
+        ;;
+      *) status=1 ;;
+    esac
   else
     status=1
   fi

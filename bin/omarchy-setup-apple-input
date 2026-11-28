@@ -194,7 +194,7 @@ case ${1:-} in
       case ${release##*/} in
         7.2.15-*|7.3.6-*)
           if ! dkms status -m applespi-haptics -k "${release##*/}" | grep -q ': installed' &&
-             ! sudo dkms install -m applespi-haptics -v 0.1.0 -k "${release##*/}"; then
+             ! sudo dkms install -m applespi-haptics -v 0.1.1 -k "${release##*/}"; then
             if (( legacy )); then sudo pacman -S --noconfirm --ask 4 -- macbook12-spi-driver-dkms; fi
             echo "Check the applespi-haptics DKMS build for ${release##*/} and run omarchy update again." >&2
             exit 1

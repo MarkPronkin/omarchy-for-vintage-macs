@@ -6,6 +6,7 @@ Omarchy’s x86 hardware pass configures the detected input, audio and USB hardw
 | --- | --- | --- |
 | Apple DMI and USB `05ac:8600`, or the T1 MacBook Pro family with its `APP7777` ACPI device | T1Bridge DRM, private network, authenticated fingerprint services, OmarchyBar and settings | 2016/2017 13-inch four-port and 15-inch T1 MacBook Pros. The upstream launcher owns the renderer. |
 | Apple SPI `APP000D` and a validated actuator profile | Early keyboard transport and adjustable haptics, socket-activated player, settings and optional shell feedback | MacBook9,1 and MacBookPro14,3. Three upstream driver inputs match on 7.2.15 and 7.3.6. |
+| MacBookPro13,2 with Apple SPI `APP000D` | The driver reads the actuator descriptor and enables one-shot desktop feedback on a recognized report format. Physical click strength stays at the factory setting. | The settings app reports device readiness. |
 | CS8409 `1013:8409`, Apple subsystem `106b:3900`, MacBookPro14,3 | Codec resume fix and four-channel speaker tuning | Packaged driver for 7.2.15. Existing provider and higher-priority user units take precedence. |
 | Connected internal eDP panel, EDID manufacturer/product `0610:a030` | Hyprland EDID color management | Connector discovered at runtime. Monitor preferences take precedence. |
 | MacBookPro14,3 and Alpine Ridge xHCI `8086:15d4` | Keep this controller available for SuperSpeed hotplug | Existing udev policy at the managed path takes precedence. |
@@ -16,7 +17,7 @@ Omarchy’s x86 hardware pass configures the detected input, audio and USB hardw
 
 Run `omatouchbar ctl controls` to see the visible controls and strip coordinates. Scripts can tap, hold, drag or send multi-touch frames, Fn input and prompt text through the same handler as physical input. For example, `omatouchbar ctl tap 120 30` taps the control at that point. The package installs the command reference in `/usr/share/doc/omatouchbar/README.md`.
 
-Run `trackpad-haptics capabilities` to query the active backend. Omarchy uses its playback result to show the trackpad settings. Launcher hover, workspace navigation, sliders, held keys, dictation and Touch Bar gestures send feedback through the versioned trackpad API, which applies each source’s settings. The package installs the protocol reference in `/usr/share/doc/trackpad-haptics/api.md`.
+Run `trackpad-haptics capabilities` to query the active backend. Setup lists Trackpad Haptics on a supported SPI Mac or when another backend advertises playback. Launcher hover, workspace navigation, sliders, held keys, dictation and Touch Bar gestures send feedback through the versioned trackpad API, which applies each source’s settings. The package installs the protocol reference in `/usr/share/doc/trackpad-haptics/api.md`.
 
 ## Installation and recovery
 

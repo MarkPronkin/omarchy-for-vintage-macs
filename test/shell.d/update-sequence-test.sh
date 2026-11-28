@@ -98,7 +98,6 @@ expected_steps() {
     omarchy-update-restart \
     omarchy-hook \
     omarchy-update-mise \
-    omarchy-update-aur-pkgs \
     omarchy-update-boot \
     omarchy-update-stay-awake \
     omarchy-update-restart

@@ -1318,12 +1318,6 @@ run_final_system_package_upgrade() {
 run_post_upgrade_update_steps() {
   local update_output update_status
 
-  if PATH="$package_path" command -v omarchy-update-aur-pkgs >/dev/null 2>&1; then
-    if ! run_as_user_omarchy omarchy-update-aur-pkgs; then
-      warn "Could not update AUR packages; running omarchy-update after reboot may still update AUR packages."
-    fi
-  fi
-
   if PATH="$package_path" command -v omarchy-update-mise >/dev/null 2>&1; then
     if ! run_as_user_omarchy omarchy-update-mise; then
       warn "Could not update mise tools; running omarchy-update after reboot may still update mise-managed tools."

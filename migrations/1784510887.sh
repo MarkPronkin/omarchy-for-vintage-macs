@@ -1,9 +1,9 @@
 echo "Switch Brave Origin from the beta to the stable release"
 
-if omarchy-pkg-present brave-origin-beta-bin; then
+if omarchy-pkg-present brave-origin-beta-bin && pacman -Si -- brave-origin-bin >/dev/null 2>&1; then
   default_browser=$(xdg-settings get default-web-browser 2>/dev/null || true)
 
-  omarchy-pkg-aur-add brave-origin-bin
+  omarchy-pkg-add brave-origin-bin || return 1
   omarchy-pkg-drop brave-origin-beta-bin
 
   mkdir -p ~/.config

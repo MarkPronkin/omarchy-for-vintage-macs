@@ -19,7 +19,7 @@ case ${0##*/} in
   ip6tables) [[ -e $WORK/firewall-rule ]] ;;
   dkms)
     [[ ! -e $WORK/bad-haptic-module ]] || exit 1
-    echo "applespi-haptics/0.1.0, 7.2.15-test, x86_64: installed" ;;
+    echo "applespi-haptics/0.1.1, 7.2.15-test, x86_64: installed" ;;
   omarchy-boot-rebuild) echo boot >>"$log" ;;
   modinfo)
     [[ ! -e $WORK/bad-module ]] || exit 1

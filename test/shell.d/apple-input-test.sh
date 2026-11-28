@@ -197,7 +197,11 @@ if run omarchy-hw-apple-input speakers; then fail "15-inch codec accepted on 13-
 echo 0x106b3600 >"$codec/subsystem_id"
 run omarchy-hw-apple-input speakers || fail "13-inch CS8409 missed"
 mkdir -p "$spi"
-if run omarchy-hw-apple-input trackpad; then fail "uncalibrated 13-inch actuator accepted"; fi
+run omarchy-hw-apple-input trackpad || fail "13-inch SPI trackpad missed"
+fresh
+grep -qx trackpad-haptics "$work/packages" || fail "13-inch player missing"
+rm -rf "$spi"
+if run omarchy-hw-apple-input trackpad; then fail "13-inch model without a transport accepted"; fi
 echo 'MacBookPro14,3' >"$sys/class/dmi/id/product_name"
 if run omarchy-hw-apple-input speakers; then fail "13-inch codec accepted on 15-inch Mac"; fi
 rm -rf "$spi"

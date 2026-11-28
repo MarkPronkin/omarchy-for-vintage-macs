@@ -30,9 +30,9 @@ case ${1:-} in
     esac
     ;;
   trackpad)
-    # Both the transport and a verified actuator gain table are required.
+    # The SPI driver checks the actuator descriptor before enabling playback.
     case $model in
-      MacBook9,1|MacBookPro14,3)
+      MacBook9,1|MacBookPro13,2|MacBookPro14,3)
         [[ -d $sys/bus/spi/devices/spi-APP000D:00 || -d $sys/bus/acpi/devices/APP000D:00 ]] && exit 0 ;;
     esac
     ;;

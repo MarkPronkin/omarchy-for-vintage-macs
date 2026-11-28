@@ -29,19 +29,20 @@ auth=s.index('sudo true')
 assert auth < prune, s
 assert [l for l in s[:prune] if l.startswith('sudo ')]==['sudo true'], s
 assert 'sudo -v' not in s, s
-positions=[next(i for i,line in enumerate(s) if line.startswith(prefix)) for prefix in ['step:omarchy-update-system-pkgs','step:omarchy-migrate','step:omarchy-update-restart --services-only','step:omarchy-hook post-update','step:omarchy-update-mise','step:yay','step:omarchy-update-stay-awake stop','step:omarchy-update-restart --reboot-only']]
+positions=[next(i for i,line in enumerate(s) if line.startswith(prefix)) for prefix in ['step:omarchy-update-system-pkgs','step:omarchy-migrate','step:omarchy-update-restart --services-only','step:omarchy-hook post-update','step:omarchy-update-mise','step:omarchy-update-stay-awake stop','step:omarchy-update-restart --reboot-only']]
 assert positions==sorted(positions), s
-yay=positions[5]
-# Everything through AUR shares the one authorization (the stand-in exits 94
-# if the hook, mise or yay found it gone), and nothing revokes it.
+assert not any('yay' in line or 'aur-accessible' in line or 'update-aur-pkgs' in line for line in s), s
+last_privileged_phase=positions[4]
+# Everything through mise shares the one authorization (the stand-in exits 94
+# if the hook or mise found it gone), and nothing revokes it.
 assert 'sudo -k' not in s, s
-# Nothing after AUR authorizes again.
-assert not any(line.startswith('sudo ') for line in s[yay:]), s
+# Nothing after mise authorizes again.
+assert not any(line.startswith('sudo ') for line in s[last_privileged_phase:]), s
 PY
-  pass "update $args authorizes once for everything, AUR included"
+  pass "update $args authorizes once for repository updates without invoking an AUR helper"
 done
 
-for step in omarchy-update-system-pkgs yay omarchy-hook; do
+for step in omarchy-update-system-pkgs omarchy-hook; do
   reset_boundary
   export SUDO_TEST_FAIL_STEP=$step
   if run_update -y; then fail "$step failure must fail the update"; fi

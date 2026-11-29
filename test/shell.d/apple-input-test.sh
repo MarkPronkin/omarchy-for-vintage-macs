@@ -209,9 +209,15 @@ echo 'MacBookPro13,2' >"$sys/class/dmi/id/product_name"
 if run omarchy-hw-apple-input speakers; then fail "15-inch codec accepted on 13-inch Mac"; fi
 echo 0x106b3600 >"$codec/subsystem_id"
 run omarchy-hw-apple-input speakers || fail "13-inch CS8409 missed"
+rm "$work/home/.local/state/omarchy/done/apple-speaker-tuning" "$work/home/.config/systemd/user/mbp143-open-matched-speakers.service"
+sed -i '/^macbookpro-cs8409$/d; /^snd-hda-macbookpro-dkms-git$/d' "$work/packages"
 mkdir -p "$spi"
 run omarchy-hw-apple-input trackpad || fail "13-inch SPI trackpad missed"
 fresh
+update
+grep -qx snd-hda-macbookpro-dkms "$work/packages" || fail "13-inch speakers missed their codec driver"
+! grep -qx macbookpro-cs8409 "$work/packages" || fail "13-inch stereo installed the tuning package"
+! grep -qx 'speaker tuning on' "$work/calls" || fail "13-inch update enabled speaker tuning"
 grep -qx trackpad-haptics "$work/packages" || fail "13-inch player missing"
 rm -rf "$spi"
 if run omarchy-hw-apple-input trackpad; then fail "13-inch model without a transport accepted"; fi
@@ -219,7 +225,10 @@ echo 'MacBookPro14,3' >"$sys/class/dmi/id/product_name"
 if run omarchy-hw-apple-input speakers; then fail "13-inch codec accepted on 15-inch Mac"; fi
 rm -rf "$spi"
 echo 0x106b3900 >"$codec/subsystem_id"
-pass "13-inch speaker profile, board isolation and haptic calibration gate"
+update
+grep -qx 'speaker tuning on' "$work/calls" || fail "15-inch update missed its speaker tuning"
+: >"$work/calls"
+pass "13-inch stereo, 15-inch speaker tuning, board isolation and haptic calibration gate"
 
 mkdir -p "$sys/module/amdgpu/parameters" "$sys/bus/pci/drivers/thunderbolt/0000:06:00.0"
 nhi="$sys/bus/pci/drivers/thunderbolt/0000:06:00.0"

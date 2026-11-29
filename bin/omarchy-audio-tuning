@@ -198,7 +198,7 @@ drop_stale_daemon_config() {
 # The CS8409 has to change the ALSA profile when the headphone jack changes.
 # Its packaged host performs that routing and exposes the usual tuning sink.
 apple_host=mbp143-open-matched-speakers.service
-if [[ -f /usr/lib/systemd/user/$apple_host ]] && omarchy-hw-apple-input speakers; then
+if [[ -f /usr/lib/systemd/user/$apple_host ]] && omarchy-hw-apple-input speaker-tuning; then
   case "$action" in
     on)
       if (( ! force )) && easyeffects_running; then exit 0; fi

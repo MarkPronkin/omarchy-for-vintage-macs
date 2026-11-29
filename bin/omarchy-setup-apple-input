@@ -164,7 +164,9 @@ case ${1:-} in
         fi
       done
     fi
-    omarchy-pkg-add macbookpro-cs8409
+    if omarchy-hw-apple-input speaker-tuning; then
+      omarchy-pkg-add macbookpro-cs8409
+    fi
     ;;
   trackpad-driver)
     omarchy-hw-apple-input trackpad || exit 0

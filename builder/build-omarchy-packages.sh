@@ -32,7 +32,10 @@ COMPRESSXZ=(xz -c -z -T0 -)
 COMPRESSZST=(zstd -c -z -q -T0 -)
 CONF
 chown builder:builder /home/builder/.makepkg.conf
-echo 'builder ALL=(ALL) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/99-omarchy-pkg-builder
+# makepkg invokes the absolute path to pacman. On kernels without Landlock
+# build-iso.sh provides a container-local wrapper in /usr/local/bin.
+build_pacman=$(type -P pacman)
+printf 'builder ALL=(root) NOPASSWD: %s\n' "$build_pacman" > /etc/sudoers.d/99-omarchy-pkg-builder
 chmod 440 /etc/sudoers.d/99-omarchy-pkg-builder
 chown builder:builder "$work_dir"
 
@@ -77,6 +80,7 @@ for pkg in "${packages[@]}"; do
     cd '$pkg_work' &&
     PKGDEST='$work_dir' \
     OMARCHY_SRC=/omarchy-source \
+    PACMAN='$build_pacman' \
     MAKEFLAGS='-j$(nproc)' \
     makepkg --noconfirm $build_options -f
   "

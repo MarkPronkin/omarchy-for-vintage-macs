@@ -1,0 +1,45 @@
+# Maintainer: The Omarchy Authors
+# Contributor: Harrison <contact@htv04.com>
+# Contributor: Vladislav Ivanishin <vladislav.ivanishin@gmail.com>
+# Contributor: Aetf <aetf@unlimitedcodeworks.xyz>
+# Contributor: Hugo Osvaldo Barrera <hugo@barrera.io>
+# Contributor: Christoph Gysin <christoph.gysin@gmail.com>
+
+pkgname=macbook91-camera-dkms
+# Upstream's master, which carries the suspend teardown fix (6e56ed8) and the calibration selection for sensor 0x248
+# and the MacBook Air (06d4eea, 4506ac6) that the 0.7.2 tag lacks.
+pkgver=0.7.2.r61.g4159eef
+_commit=4159eef064e4170cbd94fd6c633cbd04bf589c4d
+pkgrel=1
+pkgdesc='FaceTime HD media-controller driver for the 12-inch 2016 MacBook'
+url='https://github.com/patjak/facetimehd'
+license=('GPL-2.0-only')
+arch=('x86_64')
+makedepends=('git')
+conflicts=('facetimehd-dkms' 'bcwc-pcie' 'bcwc-pcie-dkms' 'macbook91-facetimehd-dkms')
+# A resume whose reprobe fails otherwise leaves the PCI driver data pointing at freed memory.
+source=("facetimehd::git+https://github.com/patjak/facetimehd.git#commit=${_commit}"
+        '0001-Clear-the-PCI-driver-data-when-a-probe-fails-after-s.patch'
+        'facetimehd-media-controller.patch')
+sha256sums=('ba4f1e2700374c16a5801a452dd7c9b0072922620feeaab9e37beb9424d36ea1'
+            'cb212b0eaa440a325fbb39d21cb861f9f25603a44ccdcd6095327546da012172'
+            'f004aaee1e0c1192f14821acd79b680d3c148aeb990826f5f8d0c9f6b79bdefc')
+
+prepare() {
+  patch -d facetimehd -Np1 -i "$srcdir/0001-Clear-the-PCI-driver-data-when-a-probe-fails-after-s.patch"
+
+  patch -d facetimehd --fuzz=0 -Np1 -i "$srcdir/facetimehd-media-controller.patch"
+
+  # dkms no longer reads these keys, and the source directory must match the version dkms.conf names.
+  sed -E -e '/^(CLEAN|MODULES_CONF)/d' -e "s/^PACKAGE_VERSION=.*/PACKAGE_VERSION=\"$pkgver.mb91\"/" -i facetimehd/dkms.conf
+}
+
+package() {
+  # Declared here, so the build needs neither: the fetcher that provides facetimehd-firmware may not be published yet.
+  depends=('dkms' 'facetimehd-firmware')
+
+  cd facetimehd
+  for file in dkms.conf Makefile *.[ch]; do
+    install -Dm644 "$file" "$pkgdir/usr/src/facetimehd-$pkgver.mb91/$file"
+  done
+}

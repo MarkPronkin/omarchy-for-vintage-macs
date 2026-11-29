@@ -1,0 +1,62 @@
+pkgname=macbook91-audio-dkms
+pkgver=1
+pkgrel=1
+pkgdesc='CS4208 speaker, headphone and microphone support for the 12-inch 2016 MacBook'
+url='https://github.com/MarkPronkin/omarchy-for-vintage-macs'
+arch=('x86_64')
+license=('GPL-2.0-or-later' 'BSD-3-Clause' 'MIT')
+depends=('dkms' 'alsa-ucm-conf' 'pipewire-audio' 'wireplumber>=0.5.18')
+makedepends=('python')
+checkdepends=('libpipewire')
+options=('!debug')
+conflicts=('macbook91-cs4208-dkms' 'macbook12-audio-driver-dkms')
+_module=(Makefile build-module.sh dkms.conf cs420x.c cs4208_macbook91.h generic.h
+         hda_auto_parser.h hda_beep.h hda_jack.h hda_local.h hda_local-7.3.h hda_auto_parser-7.3.h)
+source=("${_module[@]}" 'MacBook91.conf' 'HiFi.conf' '51-macbook91.conf'
+        'speaker_graph.py' 'linked-limiter.c' 'LICENSE' 'LICENSE.limiter' 'BSD-3-Clause.txt' 'graph-host.c' 'test_response.py' 'reference.csv')
+
+build() {
+  cc $CPPFLAGS $CFLAGS -std=c11 -fPIC -shared linked-limiter.c -o macbook91_linked_limiter.so $LDFLAGS -lm
+  python speaker_graph.py graph > filter-graph.conf
+  python speaker_graph.py policy > 52-macbook91-dsp.conf
+}
+
+check() {
+  mkdir -p build
+  cc $CPPFLAGS $CFLAGS -std=gnu11 graph-host.c -o build/graph-host $(pkg-config --cflags --libs libpipewire-0.3) $LDFLAGS -lm
+  ln -sf ../macbook91_linked_limiter.so build/macbook91_linked_limiter.so
+  python -m unittest -v test_response
+}
+
+package() {
+  install -Dm644 -t "$pkgdir/usr/src/macbook91-audio-$pkgver" "${_module[@]}"
+  install -Dm644 MacBook91.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/HDA-Intel/MacBook91-CS4208.conf"
+  install -Dm644 HiFi.conf "$pkgdir/usr/share/alsa/ucm2/HDA/MacBook91/HiFi.conf"
+  install -Dm644 -t "$pkgdir/usr/share/wireplumber/wireplumber.conf.d" 51-macbook91.conf 52-macbook91-dsp.conf
+  install -Dm644 -t "$pkgdir/usr/lib/ladspa" macbook91_linked_limiter.so
+  install -Dm644 -t "$pkgdir/usr/share/macbook91-audio" filter-graph.conf
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE LICENSE.limiter BSD-3-Clause.txt
+}
+sha256sums=('9b97b156805ee9aa4befbeee3a8dfe07b546034af7bea3949bcd283c5fdcb7bf'
+            'd3a6fc9a71cbc4740d94358a0cf4775517cb5c2b35d580576cfa99338f0a5540'
+            'c7e2103d4091342d81078d9de921d22fbe46d8888a75664fced1d3a58fe7245f'
+            '800f34ddb474a5e016c01588326b46ba0bb42ebc5098e3a7b5a40333e641d870'
+            'eae7951d0eab22bbbba9ad88b96a1e11700cee007307b2b909177a7bd23435cb'
+            '9175959750d86f715d15eb2e4c063a95861ed7d737418e9f55843b1af04446d6'
+            '59c9e34e50f22e36ddc45dc22ca822838104e745884e6841bee73e65876a0716'
+            '9e943b14f5ab34c3d96474adb9f7ad289e8e413616af4c1ff69c93ad7f7cf4cf'
+            'b6af84afebab898958e2a972acab3783ed1849c826961f8333f01bd127572b49'
+            '21b31260451c5fd4868f030cad31b86012acd3e5091caaa39a902d648073d2a9'
+            'a70a791c8713eb236a0422612a8a9f81089b8ac29ba5b3d077be57315c3dc9c2'
+            'c1f46247b8dc659d53e4afc5c4eeb5cf8ce45878eda454a77a209b11fdaa8b78'
+            '366d6a2988a1949e69d0f1b22f151be045fb5ac3a3de41393fa152f6acf22209'
+            '188a24f92a9576debdfd74cd1c3ced4fcb2acc4178c6aed63bf69974cb47e1be'
+            '9bf431b0c86ba9ebc5d7f7d76ac16c1caffe2ae8f7d2c87ad0d34bd397fe6ec6'
+            'bc7d7e9e4734c90495df5a3aa88d355d3e6a738492240abfa4b4bb50596d4a0f'
+            '35e391cd3c0e84a8883bd122b1ecceca8d9d2d0cd914838a37a7c9aaee42a9d8'
+            '0fc9035ab0bc3dae292ad0d3b2e1d0903de2aab2fe2f559dde12c6561c04a692'
+            'd0426dbe3b20a3b01f52aa7a774cf0ff1b7d1216f6bca57b103e90da92bccdc0'
+            '57874742bfb849863d15362b3be1c5b04882b8cb35e5582c0a51254200c627b4'
+            'e9bfe1f25e25d8d26ea5901ec92e2dc6fdecd9c8ef3a55ddc9796a43a45f9290'
+            '1efbd297c255d32d5f4db231083eae079547c1eb6d9c0becfa23d88c0139cff0'
+            'a96e627a74e6ff27e02688a6e31e4ec33b2faf615ab1136d733e54392c4bc412')

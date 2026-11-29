@@ -1,0 +1,59 @@
+pkgname=libcamera-facetimehd
+pkgver=0.7.2
+pkgrel=2
+pkgdesc='libcamera with a native Broadcom FaceTime HD pipeline handler'
+arch=('x86_64')
+url='https://libcamera.org/'
+license=('LGPL-2.1-or-later' 'GPL-2.0-or-later' 'Apache-2.0' 'CC0-1.0' 'BSD-3-Clause' 'MIT')
+depends=('glibc' 'gnutls' 'libelf' 'libgcc' 'libstdc++' 'libglvnd' 'libunwind'
+         'libyaml' 'libyuv' 'sh' 'systemd-libs' 'libudev.so' 'libevent')
+makedepends=('meson' 'ninja' 'cmake' 'gcc' 'python-jinja' 'python-ply' 'python-pyyaml')
+provides=("libcamera=$pkgver" "libcamera-ipa=$pkgver" 'libcamera.so=0.7-64' 'libcamera-base.so=0.7-64')
+conflicts=('libcamera' 'libcamera-ipa')
+options=('!debug' '!lto' '!strip')
+_commit=191e202178f02430b5942397c70d215cdd2056fa
+source=("libcamera-$pkgver.tar.gz::https://codeload.github.com/libcamera-org/libcamera/tar.gz/$_commit" 'libcamera-facetimehd.patch')
+sha256sums=('cb26396dfc8c5359ccdff8670ad6972a663f46d029f6aba0feb543039059dde7' '5e6b3e95149d20cac8c7628980602a8e781bd7f92a639bb6436fc45b58265f21')
+
+prepare() {
+  cd "libcamera-$_commit"
+  patch -p1 < ../libcamera-facetimehd.patch
+  printf '%s\n' "$pkgver" > .tarball-version
+}
+
+build() {
+  meson setup "libcamera-$_commit" build \
+    --prefix=/usr --libdir=lib --libexecdir=lib --sysconfdir=/etc \
+    --buildtype=debugoptimized --wrap-mode=nodownload \
+    -Dpipelines=auto,vimc -Dcam=enabled -Dcam-output-kms=disabled \
+    -Dcam-output-sdl2=disabled -Dcam-jpeg=disabled -Dapps-output-dng=disabled \
+    -Dqcam=disabled -Dlc-compliance=disabled -Dgstreamer=disabled \
+    -Dpycamera=disabled -Dv4l2=enabled -Ddocumentation=disabled \
+    -Dtracing=disabled -Dtest=false -Db_lto=false
+  meson compile -C build -j "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir" --no-rebuild
+  # Keep the diagnostic available without conflicting with libcamera-tools.
+  mv "$pkgdir/usr/bin/cam" "$pkgdir/usr/bin/facetimehd-cam"
+  for binary in "$pkgdir/usr/bin/"*; do
+    case ${binary##*/} in
+      facetimehd-cam|libcamerify) ;;
+      *) rm -- "$binary" ;;
+    esac
+  done
+  # Sign after stripping, using the same key embedded in this libcamera build.
+  # A makepkg strip pass after signing would invalidate the IPA signatures.
+  strip --strip-unneeded "$pkgdir/usr/bin/facetimehd-cam" \
+    "$pkgdir/usr/lib/libcamera.so.$pkgver" "$pkgdir/usr/lib/libcamera-base.so.$pkgver" \
+    "$pkgdir/usr/lib/libcamera/ipa/"*.so "$pkgdir/usr/lib/libcamera/"*.so \
+    "$pkgdir/usr/lib/libcamera/"*_proxy
+  for binary in "$pkgdir/usr/lib/libcamera/ipa/"*.so "$pkgdir/usr/lib/libcamera/"*.so; do
+    "libcamera-$_commit/src/ipa/ipa-sign.sh" build/src/ipa-priv-key.pem "$binary" "$binary.sign"
+  done
+  install -Dm644 libcamera-facetimehd.patch \
+    "$pkgdir/usr/share/doc/$pkgname/libcamera-facetimehd.patch"
+  install -dm755 "$pkgdir/usr/share/licenses/$pkgname"
+  install -m644 "libcamera-$_commit/LICENSES/"*.txt "$pkgdir/usr/share/licenses/$pkgname/"
+}

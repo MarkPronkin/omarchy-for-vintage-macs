@@ -1,0 +1,480 @@
+diff --git c/meson.build w/meson.build
+index d8e78ed..c9a2de0 100644
+--- c/meson.build
++++ w/meson.build
+@@ -215,6 +215,7 @@ wanted_pipelines = get_option('pipelines')
+ arch_arm = ['arm', 'aarch64']
+ arch_x86 = ['x86', 'x86_64']
+ pipelines_support = {
++    'facetimehd':   arch_x86,
+     'imx8-isi':     arch_arm,
+     'ipu3':         arch_x86,
+     'mali-c55':     arch_arm,
+diff --git c/meson_options.txt w/meson_options.txt
+index 20baacc..4596ae9 100644
+--- c/meson_options.txt
++++ w/meson_options.txt
+@@ -78,6 +78,7 @@ option('pipelines',
+         choices : [
+             'all',
+             'auto',
++            'facetimehd',
+             'imx8-isi',
+             'ipu3',
+             'mali-c55',
+diff --git c/src/libcamera/pipeline/facetimehd/facetimehd.cpp w/src/libcamera/pipeline/facetimehd/facetimehd.cpp
+new file mode 100644
+index 0000000..5588f1e
+--- /dev/null
++++ w/src/libcamera/pipeline/facetimehd/facetimehd.cpp
+@@ -0,0 +1,441 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Pipeline handler for the Broadcom FaceTime HD PCIe camera.
++ * The firmware performs sensor configuration and image processing; the
++ * facetimehd kernel driver exposes its processed output as a V4L2 device.
++ */
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <map>
++#include <memory>
++#include <set>
++#include <string>
++#include <vector>
++
++#include <libcamera/base/log.h>
++#include <libcamera/base/mutex.h>
++#include <libcamera/base/utils.h>
++
++#include <libcamera/camera.h>
++#include <libcamera/control_ids.h>
++#include <libcamera/framebuffer.h>
++#include <libcamera/property_ids.h>
++#include <libcamera/stream.h>
++
++#include "libcamera/internal/camera.h"
++#include "libcamera/internal/device_enumerator.h"
++#include "libcamera/internal/media_device.h"
++#include "libcamera/internal/pipeline_handler.h"
++#include "libcamera/internal/request.h"
++#include "libcamera/internal/v4l2_videodevice.h"
++
++namespace libcamera {
++
++LOG_DEFINE_CATEGORY(FaceTimeHD)
++
++namespace {
++
++/* The firmware's frame-rate range is 2-30 fps, in units of 1/256 fps. */
++constexpr int64_t kMinFrameDuration = 33333;
++constexpr int64_t kMaxFrameDuration = 500000;
++
++class FaceTimeHDVideoDevice : public V4L2VideoDevice
++{
++public:
++	explicit FaceTimeHDVideoDevice(const MediaEntity *entity)
++		: V4L2VideoDevice(entity)
++	{
++	}
++
++	int setFrameDuration(int64_t *duration)
++	{
++		v4l2_streamparm parm = {};
++		parm.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++		parm.parm.capture.timeperframe.numerator = *duration;
++		parm.parm.capture.timeperframe.denominator = 1000000;
++		int ret = ioctl(VIDIOC_S_PARM, &parm);
++		if (ret)
++			return ret;
++		const v4l2_fract &interval = parm.parm.capture.timeperframe;
++		if (!interval.numerator || !interval.denominator)
++			return -EINVAL;
++		*duration = (1000000ULL * interval.numerator +
++			     interval.denominator / 2) / interval.denominator;
++		return 0;
++	}
++};
++
++} /* namespace */
++
++class FaceTimeHDCameraData : public Camera::Private
++{
++public:
++	explicit FaceTimeHDCameraData(PipelineHandler *pipe)
++		: Camera::Private(pipe)
++	{
++	}
++
++	int init(const std::shared_ptr<MediaDevice> &media);
++	int processControls(const ControlList &controls);
++	void bufferReady(FrameBuffer *buffer);
++
++	Mutex openLock_;
++	std::unique_ptr<FaceTimeHDVideoDevice> video_;
++	Stream stream_;
++	std::map<PixelFormat, std::vector<SizeRange>> formats_;
++	int64_t frameDuration_ = kMinFrameDuration;
++	uint64_t lastTimestamp_ = 0;
++};
++
++class FaceTimeHDConfiguration : public CameraConfiguration
++{
++public:
++	explicit FaceTimeHDConfiguration(FaceTimeHDCameraData *data)
++		: data_(data)
++	{
++	}
++
++	Status validate() override;
++
++private:
++	FaceTimeHDCameraData *data_;
++};
++
++class PipelineHandlerFaceTimeHD : public PipelineHandler
++{
++public:
++	explicit PipelineHandlerFaceTimeHD(CameraManager *manager)
++		: PipelineHandler(manager)
++	{
++	}
++
++	bool match(DeviceEnumerator *enumerator) override;
++	std::unique_ptr<CameraConfiguration>
++	generateConfiguration(Camera *camera, Span<const StreamRole> roles) override;
++	int configure(Camera *camera, CameraConfiguration *config) override;
++	int exportFrameBuffers(Camera *camera, Stream *stream,
++			       std::vector<std::unique_ptr<FrameBuffer>> *buffers) override;
++	int start(Camera *camera, const ControlList *controls) override;
++	void stopDevice(Camera *camera) override;
++	int queueRequestDevice(Camera *camera, Request *request) override;
++
++private:
++	bool acquireDevice(Camera *camera) override;
++	void releaseDevice(Camera *camera) override;
++	FaceTimeHDCameraData *cameraData(Camera *camera)
++	{
++		return static_cast<FaceTimeHDCameraData *>(camera->_d());
++	}
++};
++
++CameraConfiguration::Status FaceTimeHDConfiguration::validate()
++{
++	if (config_.empty() || sensorConfig)
++		return Invalid;
++
++	Status status = Valid;
++	if (config_.size() > 1) {
++		config_.resize(1);
++		status = Adjusted;
++	}
++	if (orientation != Orientation::Rotate0) {
++		orientation = Orientation::Rotate0;
++		status = Adjusted;
++	}
++
++	StreamConfiguration &cfg = config_[0];
++	const auto formats = cfg.formats().pixelformats();
++	if (formats.empty())
++		return Invalid;
++	if (std::find(formats.begin(), formats.end(), cfg.pixelFormat) == formats.end()) {
++		cfg.pixelFormat = formats.front();
++		status = Adjusted;
++	}
++
++	V4L2DeviceFormat format;
++	format.fourcc = data_->video_->toV4L2PixelFormat(cfg.pixelFormat);
++	format.size = cfg.size;
++	{
++		MutexLocker locker(data_->openLock_);
++		bool temporaryOpen = !data_->video_->isOpen();
++		if (temporaryOpen && data_->video_->open())
++			return Invalid;
++		int ret = data_->video_->tryFormat(&format);
++		if (temporaryOpen)
++			data_->video_->close();
++		if (ret)
++			return Invalid;
++	}
++	if (format.size != cfg.size || cfg.colorSpace != format.colorSpace)
++		status = Adjusted;
++	cfg.size = format.size;
++	cfg.colorSpace = format.colorSpace;
++	cfg.stride = format.planes[0].bpl;
++	cfg.frameSize = format.planes[0].size;
++	cfg.bufferCount = 4;
++	return status;
++}
++
++int FaceTimeHDCameraData::init(const std::shared_ptr<MediaDevice> &media)
++{
++	MediaEntity *entity = media->getEntityByName("Apple Facetime HD");
++	MediaEntity *sensor = media->getEntityByName("FaceTime HD Sensor");
++	if (!entity || !sensor || sensor->function() != MEDIA_ENT_F_CAM_SENSOR)
++		return -ENODEV;
++	video_ = std::make_unique<FaceTimeHDVideoDevice>(entity);
++	int ret = video_->open();
++	if (ret)
++		return ret;
++	if (std::string(video_->driverName()) != "facetimehd")
++		return -ENODEV;
++
++	Size native;
++	for (const auto &[format, ranges] : video_->formats()) {
++		PixelFormat pixelFormat = format.toPixelFormat();
++		if (!pixelFormat.isValid())
++			continue;
++		formats_[pixelFormat] = ranges;
++		for (const SizeRange &range : ranges)
++			native = std::max(native, range.max);
++	}
++	if (formats_.empty())
++		return -EINVAL;
++
++	properties_.set(properties::Model, utils::toAscii(media->model()));
++	properties_.set(properties::Location, properties::CameraLocationFront);
++	properties_.set(properties::PixelArraySize, native);
++	properties_.set(properties::PixelArrayActiveAreas, { Rectangle(native) });
++
++	ControlInfoMap::Map info;
++	for (const auto &[id, control] : video_->controls()) {
++		if (id->id() == V4L2_CID_AUTO_WHITE_BALANCE) {
++			info.emplace(&controls::AwbEnable, control);
++			continue;
++		}
++		if (id->id() != V4L2_CID_BRIGHTNESS &&
++		    id->id() != V4L2_CID_CONTRAST && id->id() != V4L2_CID_SATURATION)
++			continue;
++		int32_t min = control.min().get<int32_t>();
++		int32_t max = control.max().get<int32_t>();
++		int32_t def = control.def().get<int32_t>();
++		if (id->id() == V4L2_CID_BRIGHTNESS) {
++			float scale = std::max(def - min, max - def);
++			if (scale > 0)
++				info.emplace(&controls::Brightness,
++					     ControlInfo((min - def) / scale,
++							 (max - def) / scale, 0.0f));
++		} else if (id->id() == V4L2_CID_CONTRAST || id->id() == V4L2_CID_SATURATION) {
++			if (def <= min)
++				continue;
++			const ControlId *lcid = id->id() == V4L2_CID_CONTRAST
++						? &controls::Contrast : &controls::Saturation;
++			info.emplace(lcid, ControlInfo(0.0f, float(max - min) / (def - min), 1.0f));
++		}
++	}
++	const std::array<int64_t, 2> minDuration{ kMinFrameDuration, kMinFrameDuration };
++	const std::array<int64_t, 2> maxDuration{ kMaxFrameDuration, kMaxFrameDuration };
++	info.emplace(&controls::FrameDurationLimits,
++		     ControlInfo(Span<const int64_t, 2>(minDuration),
++				 Span<const int64_t, 2>(maxDuration),
++				 Span<const int64_t, 2>(minDuration)));
++	controlInfo_ = ControlInfoMap(std::move(info), controls::controls);
++	video_->bufferReady.connect(this, &FaceTimeHDCameraData::bufferReady);
++	/* Leave discovery-only CameraManagers free of open camera handles. */
++	video_->close();
++	return 0;
++}
++
++int FaceTimeHDCameraData::processControls(const ControlList &requested)
++{
++	ControlList values(video_->controls());
++	for (const auto &[id, value] : requested) {
++		uint32_t cid;
++		if (id == controls::Brightness)
++			cid = V4L2_CID_BRIGHTNESS;
++		else if (id == controls::Contrast)
++			cid = V4L2_CID_CONTRAST;
++		else if (id == controls::Saturation)
++			cid = V4L2_CID_SATURATION;
++		else if (id == controls::AwbEnable)
++			cid = V4L2_CID_AUTO_WHITE_BALANCE;
++		else if (id == controls::FrameDurationLimits) {
++			const auto limits = value.get<Span<const int64_t, 2>>();
++			int64_t duration = kMinFrameDuration;
++			if (limits[0] || limits[1]) {
++				if (limits[0] <= 0 || limits[1] < limits[0])
++					return -EINVAL;
++				duration = std::clamp(limits[0], kMinFrameDuration, kMaxFrameDuration);
++			}
++			int ret = video_->setFrameDuration(&duration);
++			if (ret)
++				return ret;
++			frameDuration_ = duration;
++			continue;
++		} else {
++			return -EINVAL;
++		}
++
++		if (!video_->controls().count(cid))
++			return -EINVAL;
++		const ControlInfo &info = video_->controls().at(cid);
++		if (cid == V4L2_CID_AUTO_WHITE_BALANCE) {
++			/* libcamera 0.7's V4L2 adapter serializes scalar booleans as int32. */
++			values.set(cid, int32_t(value.get<bool>()));
++			continue;
++		}
++		int32_t min = info.min().get<int32_t>();
++		int32_t max = info.max().get<int32_t>();
++		int32_t def = info.def().get<int32_t>();
++		float scale = cid == V4L2_CID_BRIGHTNESS
++				? std::max(def - min, max - def) : def - min;
++		int32_t offset = cid == V4L2_CID_BRIGHTNESS ? def : min;
++		int32_t setting = std::lround(value.get<float>() * scale + offset);
++		values.set(cid, std::clamp(setting, min, max));
++	}
++	return values.empty() ? 0 : video_->setControls(&values);
++}
++
++void FaceTimeHDCameraData::bufferReady(FrameBuffer *buffer)
++{
++	Request *request = buffer->request();
++	if (buffer->metadata().status == FrameMetadata::FrameSuccess) {
++		uint64_t timestamp = buffer->metadata().timestamp;
++		request->_d()->metadata().set(controls::SensorTimestamp, int64_t(timestamp));
++		request->_d()->metadata().set(controls::FrameDuration,
++			lastTimestamp_ ? int64_t((timestamp - lastTimestamp_) / 1000) : frameDuration_);
++		lastTimestamp_ = timestamp;
++		const std::array<int64_t, 2> limits{ frameDuration_, frameDuration_ };
++		request->_d()->metadata().set(controls::FrameDurationLimits, limits);
++	}
++	pipe()->completeBuffer(request, buffer);
++	pipe()->completeRequest(request);
++}
++
++bool PipelineHandlerFaceTimeHD::match(DeviceEnumerator *enumerator)
++{
++	DeviceMatch match("facetimehd");
++	/* DeviceMatch entities must have devnodes. The firmware-owned sensor
++	 * entity is an opaque graph source, verified separately in init(). */
++	match.add("Apple Facetime HD");
++	std::shared_ptr<MediaDevice> media = acquireMediaDevice(enumerator, match);
++	if (!media)
++		return false;
++	auto data = std::make_unique<FaceTimeHDCameraData>(this);
++	if (int ret = data->init(media)) {
++		LOG(FaceTimeHD, Error) << "Failed to initialize camera: " << ret;
++		return false;
++	}
++	std::string id = "facetimehd:" + std::string(data->video_->busName());
++	std::set<Stream *> streams{ &data->stream_ };
++	registerCamera(Camera::create(std::move(data), id, streams));
++	hotplugMediaDevice(media);
++	return true;
++}
++
++std::unique_ptr<CameraConfiguration>
++PipelineHandlerFaceTimeHD::generateConfiguration(Camera *camera, Span<const StreamRole> roles)
++{
++	auto *data = cameraData(camera);
++	auto config = std::make_unique<FaceTimeHDConfiguration>(data);
++	if (roles.empty())
++		return config;
++	/* The ISP produces one processed stream; raw capture is unavailable. */
++	if (std::find(roles.begin(), roles.end(), StreamRole::Raw) != roles.end())
++		return nullptr;
++	StreamFormats formats(data->formats_);
++	StreamConfiguration cfg(formats);
++	cfg.pixelFormat = formats.pixelformats().front();
++	const auto &ranges = data->formats_.at(cfg.pixelFormat);
++	cfg.size = std::max_element(ranges.begin(), ranges.end(),
++		[](const SizeRange &a, const SizeRange &b) { return a.max < b.max; })->max;
++	config->addConfiguration(cfg);
++	if (config->validate() == CameraConfiguration::Invalid)
++		return nullptr;
++	return config;
++}
++
++int PipelineHandlerFaceTimeHD::configure(Camera *camera, CameraConfiguration *config)
++{
++	auto *data = cameraData(camera);
++	auto &cfg = config->at(0);
++	V4L2DeviceFormat format;
++	format.fourcc = data->video_->toV4L2PixelFormat(cfg.pixelFormat);
++	format.size = cfg.size;
++	int ret = data->video_->setFormat(&format);
++	if (ret)
++		return ret;
++	if (format.size != cfg.size || format.fourcc != data->video_->toV4L2PixelFormat(cfg.pixelFormat))
++		return -EINVAL;
++	cfg.setStream(&data->stream_);
++	/* Keep the requested frame-duration limits fixed under automatic exposure. */
++	ControlList values(data->video_->controls());
++	if (data->video_->controls().count(V4L2_CID_EXPOSURE_AUTO_PRIORITY)) {
++		values.set(V4L2_CID_EXPOSURE_AUTO_PRIORITY, int32_t(0));
++		ret = data->video_->setControls(&values);
++		if (ret)
++			return ret;
++	}
++	data->frameDuration_ = kMinFrameDuration;
++	return data->video_->setFrameDuration(&data->frameDuration_);
++}
++
++int PipelineHandlerFaceTimeHD::exportFrameBuffers(Camera *camera, Stream *stream,
++					std::vector<std::unique_ptr<FrameBuffer>> *buffers)
++{
++	if (stream != &cameraData(camera)->stream_)
++		return -EINVAL;
++	return cameraData(camera)->video_->exportBuffers(stream->configuration().bufferCount, buffers);
++}
++
++int PipelineHandlerFaceTimeHD::start(Camera *camera, const ControlList *controls)
++{
++	auto *data = cameraData(camera);
++	int ret = data->video_->importBuffers(data->stream_.configuration().bufferCount);
++	if (ret < 0)
++		return ret;
++	if (controls)
++		ret = data->processControls(*controls);
++	if (ret >= 0)
++		ret = data->video_->streamOn();
++	if (ret < 0)
++		data->video_->releaseBuffers();
++	data->lastTimestamp_ = 0;
++	return ret;
++}
++
++void PipelineHandlerFaceTimeHD::stopDevice(Camera *camera)
++{
++	auto *data = cameraData(camera);
++	data->video_->streamOff();
++	data->video_->releaseBuffers();
++}
++
++int PipelineHandlerFaceTimeHD::queueRequestDevice(Camera *camera, Request *request)
++{
++	auto *data = cameraData(camera);
++	FrameBuffer *buffer = request->findBuffer(&data->stream_);
++	if (!buffer)
++		return -ENOENT;
++	int ret = data->processControls(request->controls());
++	return ret < 0 ? ret : data->video_->queueBuffer(buffer);
++}
++
++bool PipelineHandlerFaceTimeHD::acquireDevice(Camera *camera)
++{
++	auto *data = cameraData(camera);
++	MutexLocker locker(data->openLock_);
++	return data->video_->open() == 0;
++}
++
++void PipelineHandlerFaceTimeHD::releaseDevice(Camera *camera)
++{
++	auto *data = cameraData(camera);
++	MutexLocker locker(data->openLock_);
++	data->video_->close();
++}
++
++REGISTER_PIPELINE_HANDLER(PipelineHandlerFaceTimeHD, "facetimehd")
++
++} /* namespace libcamera */
+diff --git c/src/libcamera/pipeline/facetimehd/meson.build w/src/libcamera/pipeline/facetimehd/meson.build
+new file mode 100644
+index 0000000..08a6fd0
+--- /dev/null
++++ w/src/libcamera/pipeline/facetimehd/meson.build
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: CC0-1.0
++
++libcamera_internal_sources += files('facetimehd.cpp')

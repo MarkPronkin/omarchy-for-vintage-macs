@@ -985,8 +985,7 @@ if (( ${#unresolved[@]} )); then
   printf '%s\n' "${unresolved[@]}" > "$build_cache_dir/airootfs/usr/share/omarchy-iso/unresolved-packages.txt"
 fi
 download_offline_packages() {
-  local op=${1:--Sw}
-  pacman --config "$online_pacman_conf" --noconfirm "$op" \
+  pacman --config "$online_pacman_conf" --noconfirm "$@" \
     "${all_packages[@]}" --cachedir "$offline_mirror_dir/" --dbpath /tmp/offlinedb --needed
 }
 
@@ -995,8 +994,8 @@ download_offline_packages() {
 # the refreshed repository checksum and deletes it, but still fails the
 # transaction. Retry once after syncing so the now-missing package is downloaded.
 if ! download_offline_packages -Sw; then
-  echo "Offline package download failed; retrying after pacman cleaned invalid cached files..." >&2
-  download_offline_packages -Syw
+  echo "Retrying the offline package download with a refreshed database and relaxed timeouts..." >&2
+  download_offline_packages -Syw --disable-download-timeout
 fi
 
 # mkarchiso expects the mirror at /var/cache/omarchy/mirror/offline inside the

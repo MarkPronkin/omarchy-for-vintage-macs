@@ -45,6 +45,9 @@ linux-t2-headers
 t2fanrd
 facetimehd-dkms
 facetimehd-firmware-fetcher
+macbook91-camera-dkms
+libcamera-facetimehd
+plasma-camera
 macbook12-spi-driver-dkms
 lp8545-backlight-dkms
 
@@ -62,9 +65,10 @@ qmk-hid
 # Microsoft Surface
 linux-firmware-marvell
 
-# Built-in SPI haptics and CS8409 speakers on supported Intel Macs
+# Built-in SPI haptics and Cirrus Logic audio on supported Intel Macs
 applespi-haptics-dkms
 trackpad-haptics
+macbook91-audio-dkms
 macbookpro-cs8409
 snd-hda-macbookpro-dkms
 macbookpro14-sleep-dkms

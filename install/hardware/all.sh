@@ -65,6 +65,7 @@ run_logged "$OMARCHY_INSTALL/hardware/apple/fix-suspend-nvme.sh"
 run_logged "$OMARCHY_INSTALL/hardware/apple/fix-t2.sh"
 run_logged "$OMARCHY_INSTALL/hardware/apple/fix-brcmfmac-supplicant.sh"
 run_logged "$OMARCHY_INSTALL/hardware/apple/fix-facetimehd.sh"
+run_logged "$OMARCHY_INSTALL/hardware/apple/macbook91.sh"
 run_logged "$OMARCHY_INSTALL/hardware/apple/fix-macbookpro-2011-backlight.sh"
 
 # These write boot settings and build nothing, like n1x.sh: the installer's

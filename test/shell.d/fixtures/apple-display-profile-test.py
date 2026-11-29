@@ -5,6 +5,9 @@ import ctypes as C
 import importlib.util
 import io
 from pathlib import Path
+import hashlib
+import os
+import subprocess
 import struct
 import tempfile
 import unittest
@@ -22,6 +25,29 @@ spec.loader.exec_module(app)
 
 
 class DisplayProfileTests(unittest.TestCase):
+  def test_macbook91_detector_requires_model_and_exact_panel(self):
+    detector = Path(__file__).resolve().parents[3] / "bin/omarchy-hw-apple-panel"
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      port = root / "class/drm/card2-eDP-1"
+      port.mkdir(parents=True)
+      (port / "status").write_text("connected")
+      edid = bytes(8) + bytes.fromhex("061027a0") + bytes(116)
+      (port / "edid").write_bytes(edid)
+      model = root / "class/dmi/id/product_name"
+      model.parent.mkdir(parents=True)
+      model.write_text("MacBook9,1")
+      env = dict(os.environ, OMARCHY_SYS_ROOT=directory, OMARCHY_PATH=directory)
+      def detect():
+        return subprocess.run([detector, "--with-profile"], env=env, capture_output=True, text=True)
+      self.assertNotEqual(detect().returncode, 0)
+      profile = root / "default/hardware/apple/panels" / (hashlib.sha256(edid).hexdigest() + ".icc")
+      profile.parent.mkdir(parents=True)
+      profile.touch()
+      self.assertEqual(detect().stdout.splitlines(), ["eDP-1", str(profile)])
+      model.write_text("MacBook10,1")
+      self.assertNotEqual(detect().returncode, 0)
+
   @classmethod
   def setUpClass(cls):
     cls.directory = tempfile.TemporaryDirectory()

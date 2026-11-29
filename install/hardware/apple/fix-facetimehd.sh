@@ -6,8 +6,17 @@ if omarchy-hw-facetimehd; then
 
   # pacman -T resolves provides, so a Mac already running an AUR driver or firmware keeps it rather than conflicting.
   packages=()
-  pacman -T facetimehd-dkms >/dev/null || pacman -T bcwc-pcie >/dev/null ||
-    pacman -T bcwc-pcie-dkms >/dev/null || packages+=(facetimehd-dkms)
+  driver=facetimehd-dkms
+  if omarchy-hw-apple-input macbook91; then
+    driver=macbook91-camera-dkms
+    # Transition the fork's stock package in one transaction. The firmware
+    # fetcher and existing calibration stay installed during the switch.
+    if omarchy-pkg-present facetimehd-dkms; then
+      sudo pacman -S --needed --noconfirm --ask=4 -- "$driver"
+    fi
+  fi
+  omarchy-pkg-present "$driver" || pacman -T facetimehd-dkms >/dev/null || pacman -T bcwc-pcie >/dev/null ||
+    pacman -T bcwc-pcie-dkms >/dev/null || packages+=("$driver")
   pacman -T facetimehd-firmware >/dev/null || pacman -T bcwc-pcie-firmware >/dev/null ||
     packages+=(facetimehd-firmware-fetcher)
   (( ${#packages[@]} == 0 )) || omarchy-pkg-add "${packages[@]}"

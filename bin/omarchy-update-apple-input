@@ -8,6 +8,10 @@ set -u
 sys=${OMARCHY_SYS_ROOT:-/sys}
 [[ -r $sys/class/dmi/id/sys_vendor && $(<"$sys/class/dmi/id/sys_vendor") == "Apple Inc." ]] || exit 0
 status=0
+if omarchy-hw-apple-input macbook91; then
+  bash -e "$OMARCHY_PATH/install/hardware/apple/fix-facetimehd.sh" || status=1
+  omarchy-setup-apple-input macbook91 || status=1
+fi
 if omarchy-hw-apple-input bcm43602; then
   sudo /usr/bin/python -I /usr/share/omarchy/default/hardware/apple/bcm43602-board.py || status=1
 fi

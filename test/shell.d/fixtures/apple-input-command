@@ -33,6 +33,7 @@ case ${0##*/} in
     action=$1; shift
     case $action in
       -Q) [[ ${1:-} != "--" ]] || shift; grep -qxF -- "$1" "$packages" 2>/dev/null ;;
+      -T) grep -qxF "${1/facetimehd-firmware/facetimehd-firmware-fetcher}" "$packages" 2>/dev/null ;;
       -Qqo) exit 1 ;;
       -S|-R)
         while [[ $# -gt 0 && $1 == -* ]]; do
@@ -58,6 +59,7 @@ case ${0##*/} in
     [[ ${1:-} != "--user" ]] || shift
     case $1 in
       is-enabled) echo disabled; exit 1 ;;
+      daemon-reload) : ;;
       enable) echo "enable ${*:2}" >>"$log" ;;
       start)
         [[ $2 == t1bridge-import.service && ! -e $WORK/no-efi ]] || exit 1

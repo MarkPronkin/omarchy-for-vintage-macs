@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # omarchy:summary=Detect the Intel Mac hardware supported by Omarchy's input drivers
-# omarchy:args=<t1|t1-usb|trackpad|trackpad-ready|speakers|speaker-tuning|bcm43602|alpine-ridge|sleep>
+# omarchy:args=<macbook91|t1|t1-usb|trackpad|trackpad-ready|speakers|speaker-tuning|bcm43602|alpine-ridge|sleep>
 # omarchy:hidden=true
 
 # Playback readiness follows the player's active backend, including user profiles.
@@ -18,6 +18,9 @@ model=
 [[ ! -r $sys/class/dmi/id/product_name ]] || model=$(<"$sys/class/dmi/id/product_name")
 
 case ${1:-} in
+  macbook91)
+    [[ $model == "MacBook9,1" ]] && exit 0
+    ;;
   t1)
     # Normal bridgeOS and its pre-provisioning ACPI companion. A Mac can
     # start without a usable USB descriptor after its ESP has been erased.

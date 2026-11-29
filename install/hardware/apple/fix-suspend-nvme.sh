@@ -27,8 +27,10 @@
   rule='ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="nvme", ATTR{vendor}=="0x106b", ATTR{class}=="0x010802", TEST=="d3cold_allowed", ATTR{d3cold_allowed}="0"'
   rule_file=/etc/udev/rules.d/80-omarchy-apple-nvme-suspend.rules
   rules=$rule
-  if [[ $model == MacBookPro13,2 ]]; then
-    # Apple's S3X binds to nvme with a mass-storage class on this board.
+  s3x=0
+  case $model in MacBook9,1|MacBookPro13,2) s3x=1 ;; esac
+  if (( s3x )); then
+    # Apple's S3X binds to nvme with a mass-storage class on these boards.
     rules+=$'\n'${rule/'ATTR{class}=="0x010802"'/'ATTR{class}=="0x018002", ATTR{device}=="0x2003"'}
   fi
   [[ ! -L $rule_file ]] || exit 0
@@ -52,7 +54,7 @@
   for controller in /sys/bus/pci/drivers/nvme/????:??:??.?; do
     [[ -e $controller/d3cold_allowed && $(<"$controller/vendor") == 0x106b ]] || continue
     class=$(<"$controller/class")
-    if [[ $class == 0x010802 || ( $model == MacBookPro13,2 && $class == 0x018002 &&
+    if [[ $class == 0x010802 || ( $s3x == 1 && $class == 0x018002 &&
           -r $controller/device && $(<"$controller/device") == 0x2003 ) ]]; then
       echo 0 | sudo tee "$controller/d3cold_allowed" >/dev/null
     fi

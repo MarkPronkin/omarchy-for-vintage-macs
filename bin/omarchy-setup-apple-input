@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # omarchy:summary=Configure the installed Intel Mac input hardware
-# omarchy:args=<trackpad-driver|trackpad|speakers|alpine-ridge|sleep|t1|t1-system|t1-user|touch-id>
+# omarchy:args=<macbook91|trackpad-driver|trackpad|speakers|alpine-ridge|sleep|t1|t1-system|t1-user|touch-id>
 # omarchy:hidden=true
 # omarchy:requires-sudo=true
 
@@ -144,6 +144,37 @@ case ${1:-} in
       fi
       sudo install -d /var/lib/omarchy
       sudo touch /var/lib/omarchy/macbookpro14-sleep-configured
+    fi
+    ;;
+  macbook91)
+    omarchy-hw-apple-input macbook91 || exit 0
+    if omarchy-pkg-present macbook91-cs4208-dkms || compgen -G '/var/lib/dkms/macbook12-audio-driver/*/source' >/dev/null; then
+      echo "Keeping the manually installed MacBook CS4208 driver."
+    elif ! compgen -G '/usr/lib/modules/7.[23].*/pkgbase' >/dev/null; then
+      echo "The MacBook9,1 audio driver supports Linux 7.2 and 7.3." >&2
+    else
+      kernel_headers '^7[.][23][.]'
+      omarchy-pkg-add macbook91-audio-dkms
+      for base in /usr/lib/modules/*/pkgbase; do
+        [[ -f $base ]] || continue
+        release=${base%/pkgbase}
+        case ${release##*/} in
+          7.[23].*)
+            if ! dkms status -m macbook91-audio -k "${release##*/}" | grep -q ': installed'; then
+              sudo dkms install -m macbook91-audio -v 1 -k "${release##*/}"
+            fi
+            ;;
+        esac
+      done
+    fi
+    if omarchy-hw-facetimehd; then
+      # Select the matching library and IPA in one transaction. Pacman asks
+      # about removing the stock pair when another camera app installed it.
+      if omarchy-pkg-missing libcamera-facetimehd; then
+        sudo pacman -S --needed --noconfirm --ask=4 -- libcamera-facetimehd plasma-camera
+      else
+        omarchy-pkg-add plasma-camera
+      fi
     fi
     ;;
   speakers)

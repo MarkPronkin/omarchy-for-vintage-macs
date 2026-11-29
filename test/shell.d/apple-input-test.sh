@@ -30,6 +30,8 @@ usb="$sys/bus/usb/devices/1-3"
 spi="$sys/bus/spi/devices/spi-APP000D:00"
 fresh() {
   run bash -eu "$ROOT/install/hardware/apple/input.sh"
+  run bash -eu "$ROOT/install/hardware/apple/fix-facetimehd.sh"
+  run bash -eu "$ROOT/install/hardware/apple/macbook91.sh"
   run bash -eu "$ROOT/install/user/hardware/apple/input.sh"
 }
 update() { run omarchy-update-apple-input; }
@@ -69,8 +71,20 @@ echo MacBook9,1 >"$model"
 fresh
 update
 grep -qx trackpad-haptics "$work/packages" || fail "trackpad-only Mac missed its package"
+grep -qx macbook91-audio-dkms "$work/packages" || fail "12-inch Mac missed its split-PCM driver"
+if grep -qx libcamera-facetimehd "$work/packages"; then fail "installed the camera pipeline without the PCI camera"; fi
 ! grep -q t1bridge "$work/calls" || fail "a trackpad-only Mac provisioned a bridge"
-pass "fresh and upgraded non-Apple, unsupported Apple and trackpad-only installations"
+camera="$sys/bus/pci/devices/0000:03:00.0"
+mkdir -p "$camera"
+echo 0x14e4 >"$camera/vendor"
+echo 0x1570 >"$camera/device"
+fresh
+for pkg in macbook91-camera-dkms facetimehd-firmware-fetcher libcamera-facetimehd plasma-camera; do
+  grep -qx "$pkg" "$work/packages" || fail "12-inch Mac missed $pkg"
+done
+if grep -qx facetimehd-dkms "$work/packages"; then fail "competing camera drivers installed"; fi
+rm -r "$camera"
+pass "fresh and upgraded Intel Mac hardware, including MacBook9,1 audio and camera"
 
 # A DRM node alone may have been created by the previous Touch Bar driver.
 echo MacBookPro14,3 >"$model"
@@ -266,8 +280,17 @@ run bash -eu "$nvme_fix"
 echo MacBook9,1 >"$model"
 run bash -eu "$nvme_fix"
 [[ $(<"$radeon/d3cold_allowed") == 1 && $(<"$nvme/d3cold_allowed") == 0 ]] || fail "NVMe quirk picked the wrong device"
-echo MacBookPro13,2 >"$model"
+# The controller in the 12-inch model also reports mass storage class 018002.
 echo 0x018002 >"$nvme/class"
+echo 0x2003 >"$nvme/device"
+echo 1 >"$nvme/d3cold_allowed"
+run bash -eu "$nvme_fix"
+[[ $(<"$nvme/d3cold_allowed") == 0 ]] || fail "12-inch S3X missed"
+echo 0x2004 >"$nvme/device"
+echo 1 >"$nvme/d3cold_allowed"
+run bash -eu "$nvme_fix"
+[[ $(<"$nvme/d3cold_allowed") == 1 ]] || fail "unrelated mass-storage controller changed"
+echo MacBookPro13,2 >"$model"
 echo 0x2003 >"$nvme/device"
 echo 1 >"$nvme/d3cold_allowed"
 rule_file="$work/rules/80-omarchy-apple-nvme-suspend.rules"

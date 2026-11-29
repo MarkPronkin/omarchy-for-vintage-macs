@@ -123,6 +123,10 @@ The archive must contain `display/DisplayProductID-<product ID>` beneath a direc
 
 Use `omarchy setup apple-display-profile --remove` to remove the managed monitor rule, or `--archive PATH --generate-only PATH.icc` to generate a standalone profile without a Hyprland session. Removing the rule retains the profile and backups.
 
+#### 12-inch Retina MacBook (2016)
+
+The vintage-Macs installer sets up the internal speakers, headphone jack, microphone, FaceTime HD camera, and the color profile for the matching built-in panel. Open **Camera** after the Mac has connected to the internet for its Apple camera firmware. Deep suspend and speaker playback after wake have been verified on this model. Hibernation remains unresolved. [MacBook9,1 installation and hardware checks](../docs/macbook91.md)
+
 ### Known Limitations
 
 Members of the community are constantly working on solutions to these challenges so if these are problematic for you, join #omarchy-on-other in our [Discord](https://discord.gg/tXFUdasqhY) and see if there's any up-to-date methods for resolving these.

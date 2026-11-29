@@ -99,6 +99,13 @@ if [[ -d /omarchy-pkgs/pkgbuilds/omarchy-boot-systemd ]]; then
   esac
 fi
 read -ra local_packages <<<"${OMARCHY_LOCAL_PACKAGES:-$OMARCHY_SETTINGS_PACKAGE $OMARCHY_RUNTIME_PACKAGE $OMARCHY_NVIM_PACKAGE$boot_stack_packages}"
+# These fork recipes are installed on the detected Mac at first boot. Keep
+# their archives in the offline mirror even though the root image lacks them.
+vintage_packages=()
+if [[ $OMARCHY_ARCH == x86_64 && -f /omarchy-source/install/hardware/apple/macbook91.sh ]]; then
+  vintage_packages=(macbook91-audio-dkms macbook91-camera-dkms facetimehd-firmware-fetcher libcamera-facetimehd
+                    applespi-haptics-dkms trackpad-haptics)
+fi
 export OMARCHY_LOCAL_PACKAGES="${local_packages[*]}"
 # The runtime and settings packages come from one commit and are released in
 # lockstep, so a build makes both from source; omarchy-nvim may come from the
@@ -114,6 +121,10 @@ for local_package_name in "${local_packages[@]}"; do
     *) echo "ERROR: OMARCHY_LOCAL_PACKAGES names $local_package_name, which this build does not install" >&2; exit 1 ;;
   esac
 done
+
+local_packages+=("${vintage_packages[@]}")
+export OMARCHY_LOCAL_PACKAGES="${local_packages[*]}"
+export OMARCHY_VINTAGE_PACKAGES="${vintage_packages[*]}"
 
 # pacman 7 sandboxes its downloads with Landlock and fails every sync on a
 # kernel without it (Namespace's AmpereOne arm64 machines): "restricting
@@ -1234,6 +1245,11 @@ if [[ -n $boot_swap_package ]]; then
   fi
   installable_files+=$'\n'"$swap_files"
 fi
+for pkg in "${vintage_packages[@]}"; do
+  for file in "$offline_mirror_dir/$pkg"-[0-9]*.pkg.tar.*; do
+    [[ $file == *.sig ]] || installable_files+=$'\n'"${file##*/}"
+  done
+done
 shipped_list="$build_cache_dir/airootfs/usr/share/omarchy-iso/offline-mirror.shipped"
 # archlinuxarm-keyring stays too, with its signature: on aarch64 validate_boot
 # checks the target keyring against them (_validate_package_signing).

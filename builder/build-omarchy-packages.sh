@@ -67,12 +67,18 @@ for pkg in "${packages[@]}"; do
   # The container's makepkg.conf compresses single-threaded and makes with one
   # job; use every core of the build host for both. su resets the environment,
   # so the source path is passed explicitly.
+  # Build hardware recipes with their declared tools and verify their pinned
+  # source checksums. The runtime recipes take their source from the mount.
+  build_options="--skippgpcheck --skipchecksums --nodeps"
+  if [[ " ${OMARCHY_VINTAGE_PACKAGES:-} " == *" $pkg "* ]]; then
+    build_options="--syncdeps"
+  fi
   su builder -c "
     cd '$pkg_work' &&
     PKGDEST='$work_dir' \
     OMARCHY_SRC=/omarchy-source \
     MAKEFLAGS='-j$(nproc)' \
-    makepkg --noconfirm --skippgpcheck --skipchecksums --nodeps -f
+    makepkg --noconfirm $build_options -f
   "
 done
 

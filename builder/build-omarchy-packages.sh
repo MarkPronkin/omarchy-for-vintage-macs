@@ -75,6 +75,14 @@ for pkg in "${packages[@]}"; do
   build_options="--skippgpcheck --skipchecksums --nodeps"
   if [[ " ${OMARCHY_VINTAGE_PACKAGES:-} " == *" $pkg "* ]]; then
     build_options="--syncdeps"
+    case $pkg in
+      t1bridge|t1bridge-dkms|t1bridge-omarchy|libfprint-t1bridge|fprintd-t1bridge)
+        # These recipes repackage signed archives. Their dependencies apply
+        # to the installed Mac, including the matching fingerprint stack.
+        su builder -c "gpg --batch --import '$pkg_work'/keys/pgp/*.asc"
+        build_options="--nodeps"
+        ;;
+    esac
   fi
   su builder -c "
     cd '$pkg_work' &&
@@ -84,6 +92,10 @@ for pkg in "${packages[@]}"; do
     MAKEFLAGS='-j$(nproc)' \
     makepkg --noconfirm $build_options -f
   "
+  if [[ $pkg == t1bridge ]]; then
+    # The panel-resume and Touch Bar recipes depend on this local build.
+    pacman --noconfirm -U --asdeps "$work_dir"/t1bridge-[0-9]*.pkg.tar.zst
+  fi
 done
 
 mkdir -p "$offline_mirror_dir"

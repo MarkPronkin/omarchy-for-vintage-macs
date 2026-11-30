@@ -103,8 +103,14 @@ read -ra local_packages <<<"${OMARCHY_LOCAL_PACKAGES:-$OMARCHY_SETTINGS_PACKAGE 
 # their archives in the offline mirror even though the root image lacks them.
 vintage_packages=()
 if [[ $OMARCHY_ARCH == x86_64 && -f /omarchy-source/install/hardware/apple/macbook91.sh ]]; then
-  vintage_packages=(macbook91-audio-dkms macbook91-camera-dkms facetimehd-firmware-fetcher libcamera-facetimehd
-                    applespi-haptics-dkms trackpad-haptics)
+  vintage_packages=(
+    macbook91-audio-dkms macbook91-camera-dkms facetimehd-firmware-fetcher libcamera-facetimehd
+    applespi-haptics-dkms trackpad-haptics
+    lp8545-backlight-dkms macbookpro-cs8409 snd-hda-macbookpro-dkms
+    macbookpro13-wifi-dkms macbookpro14-sleep-dkms
+    t1bridge t1bridge-dkms t1bridge-omarchy libfprint-t1bridge fprintd-t1bridge
+    omarchy-t1-panel-resume omatouchbar t1-revive
+  )
 fi
 export OMARCHY_LOCAL_PACKAGES="${local_packages[*]}"
 # The runtime and settings packages come from one commit and are released in
